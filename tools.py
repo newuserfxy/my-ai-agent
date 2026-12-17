@@ -77,13 +77,17 @@ def web_search(query: str, max_results: int = 5) -> str:
     return "\n".join(lines)
 
 
-# 可选：阶段 9 的知识库工具（存在 rag.py 时才启用）
+# 可选：知识库工具（优先向量版，没有就退回关键词版）
 try:
-    from rag import search_knowledge
+    from rag_vector import search_knowledge
     HAS_RAG = True
 except Exception:
-    search_knowledge = None
-    HAS_RAG = False
+    try:
+        from rag import search_knowledge
+        HAS_RAG = True
+    except Exception:
+        search_knowledge = None
+        HAS_RAG = False
 
 
 # ==================== 2. 工具注册表 ====================
