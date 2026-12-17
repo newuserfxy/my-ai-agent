@@ -1,0 +1,232 @@
+import json
+from datetime import datetime
+
+from dotenv import load_dotenv
+load_dotenv()
+
+# ==================== 1. 工具函数 ====================
+
+def get_current_time() -> str:
+    """返回当前日期时间"""
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def calculator(expression: str) -> str:
+    """计算数学表达式（限制字符，避免执行任意代码）"""
+    allowed = set("0123456789+-*/(). %")
+    if not set(expression) <= allowed:
+        return "错误：表达式只能包含数字和 + - * / ( ) . %"
+    try:
+        return str(eval(expression, {"__builtins__": {}}, {}))
+    except Exception as e:
+        return f"计算失败：{e}"
+
+
+def get_weather(city: str) -> str:
+    """查询城市天气（假数据，真实项目应调用天气 API）"""
+    fake = {"北京": "晴 12℃", "上海": "多云 18℃", "深圳": "小雨 24℃"}
+    return fake.get(city, f"没有找到 {city} 的天气数据")
+
+
+def read_file(path: str) -> str:
+    """读取文本文件前 4000 个字符"""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()[:4000]
+    except Exception as e:
+        return f"读取失败：{e}"
+
+
+def write_file(path: str, content: str) -> str:
+    """写入文本文件（危险操作，需用户确认）"""
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    return f"已把 {len(content)} 个字符写入 {path}"
+
+
+def web_search(query: str, max_results: int = 5) -> str:
+    """用 DeepSeek Search API 搜索网页，返回格式化文本"""
+    import os
+    import requests
+
+    api_key = os.getenv("API_KEY")
+    url = "https://api.deepseek.com/v1/tools/search"
+
+    try:
+        resp = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={"query": query, "count": max_results, "need_content": False},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        results = resp.json().get("results", [])
+    except Exception as e:
+        return f"搜索失败：{type(e).__name__}: {e}"
+
+    if not results:
+        return "没有搜索到结果。"
+
+    lines = []
+    for i, r in enumerate(results, 1):
+        title = r.get("title", "")
+        link = r.get("url", "")
+        summary = (r.get("summary") or r.get("snippet") or "").replace("\n", " ")[:400]
+        date = r.get("date") or ""
+        lines.append(f"{i}. {title}\n   链接：{link}\n   日期：{date}\n   摘要：{summary}")
+    return "\n".join(lines)
+
+
+# 可选：阶段 9 的知识库工具（存在 rag.py 时才启用）
+try:
+    from rag import search_knowledge
+    HAS_RAG = True
+except Exception:
+    search_knowledge = None
+    HAS_RAG = False
+
+
+# ==================== 2. 工具注册表 ====================
+
+TOOLS = {
+    "get_current_time": get_current_time,
+    "calculator": calculator,
+    "get_weather": get_weather,
+    "read_file": read_file,
+    "write_file": write_file,
+    "web_search": web_search,
+}
+if HAS_RAG:
+    TOOLS["search_knowledge"] = search_knowledge
+
+# 需要人工确认的危险工具
+DANGEROUS = {"write_file"}
+
+
+# ==================== 3. 给模型看的"工具说明书" ====================
+
+TOOL_SCHEMAS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_current_time",
+            "description": "获取当前的日期和时间",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "calculator",
+            "description": "计算一个数学表达式，例如 '2+3*4' 或 '(10-2)/2'",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "expression": {"type": "string", "description": "数学表达式"}
+                },
+                "required": ["expression"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "查询某个城市的天气",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "city": {"type": "string", "description": "城市名，如 北京"}
+                },
+                "required": ["city"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "读取一个文本文件的内容",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "文件路径"}
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "把内容写入一个文本文件（会覆盖原内容）",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "文件路径"},
+                    "content": {"type": "string", "description": "要写入的内容"},
+                },
+                "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": "搜索互联网，获取最新信息、新闻和事实资料",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "搜索关键词"},
+                    "max_results": {"type": "integer", "description": "返回条数，默认 5"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+]
+
+if HAS_RAG:
+    TOOL_SCHEMAS.append({
+        "type": "function",
+        "function": {
+            "name": "search_knowledge",
+            "description": "检索本地知识库文档，回答公司制度、产品等内部问题时使用",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "检索关键词或问题"}
+                },
+                "required": ["query"],
+            },
+        },
+    })
+
+
+# ==================== 4. 执行工具调用 ====================
+
+def run_tool(tool_call, confirm: bool = False) -> str:
+    """执行一个 tool_call，返回结果字符串"""
+    name = tool_call.function.name
+    try:
+        args = json.loads(tool_call.function.arguments or "{}")
+    except json.JSONDecodeError:
+        return f"参数解析失败：{tool_call.function.arguments}"
+
+    if name not in TOOLS:
+        return f"未知工具：{name}"
+
+    if confirm and name in DANGEROUS:
+        print(f"\n[需要确认] 模型想调用 {name}，参数：{args}")
+        if input("允许吗？(y/n) ").strip().lower() != "y":
+            return "用户拒绝执行该操作。"
+
+    print(f"  [调用工具] {name}({args})")
+    try:
+        result = TOOLS[name](**args)
+    except Exception as e:
+        result = f"工具执行出错：{type(e).__name__}: {e}"
+    print(f"  [工具返回] {result}")
+    return str(result)
