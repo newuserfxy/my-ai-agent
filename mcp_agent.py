@@ -14,10 +14,7 @@ llm = AsyncOpenAI(api_key=os.getenv("API_KEY"), base_url=os.getenv("BASE_URL"))
 MODEL = os.getenv("MODEL", "deepseek-flash")
 
 SYSTEM_PROMPT = """你是一个可以调用工具的助手。
-你可以使用 MCP 工具（例如抓取网页）。
-需要时请调用工具，回答简洁，使用中文。
-抓取网页时用一次 fetch 就够了（max_length 用 6000 左右）；
-如果抓到的内容已经能回答问题，就直接作答，不要为了读完整篇反复翻页。"""
+需要时请调用工具，回答简洁，使用中文。"""
 
 MAX_STEPS = 8
 
@@ -107,12 +104,12 @@ async def run_agent(mcp_client, user_input: str) -> str:
 async def main():
     params = StdioServerParameters(
         command=sys.executable,
-        args=["-m", "mcp_server_time"],
+        args=["my_mcp_server.py"],        # 原来是 ["-m", "mcp_server_fetch"]
     )
     async with Client(params) as mcp_client:
         answer = await run_agent(
             mcp_client,
-            "现在上海几点？东京现在几点？",
+            "算一下 17*23 等于多少，再看看北京天气，顺便查一下年假有几天。",
         )
         print("\n最终回答：", answer)
 
