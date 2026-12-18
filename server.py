@@ -8,6 +8,7 @@ from openai import OpenAI
 from dotenv import load_dotenv
 
 from tools import TOOL_SCHEMAS, run_tool
+from multi_agent import route, run_specialist, SPECIALISTS
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("API_KEY"), base_url=os.getenv("BASE_URL"))
@@ -38,6 +39,16 @@ class ChatResponse(BaseModel):
     session_id: str
     reply: str
     tools_used: list[str] = []
+
+
+class AskRequest(BaseModel):
+    message: str
+
+
+class AskResponse(BaseModel):
+    agent: str          # 由哪个专家回答：docs / web / calc / general / file
+    agent_desc: str     # 专家的描述，方便调用方展示
+    reply: str
 
 
 def to_dict(msg):
@@ -100,3 +111,17 @@ def chat(req: ChatRequest):
 def clear_session(session_id: str):
     SESSIONS.pop(session_id, None)
     return {"status": "cleared"}
+
+
+@app.post("/ask", response_model=AskResponse)
+def ask(req: AskRequest):
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail="message 不能为空")
+
+    key = route(req.message)                     # 接待员分诊
+    reply = run_specialist(key, req.message)      # 专家作答（confirm=False，不阻塞）
+    return AskResponse(
+        agent=key,
+        agent_desc=SPECIALISTS[key]["desc"],
+        reply=reply,
+    )
