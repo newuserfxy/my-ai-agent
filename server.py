@@ -1,18 +1,24 @@
 import os
+import time
 import uuid
+from collections import defaultdict, deque
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-from openai import OpenAI
 from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, Header, HTTPException
+from openai import OpenAI
+from pydantic import BaseModel
 
+from multi_agent import SPECIALISTS, route, run_specialist
 from tools import TOOL_SCHEMAS, run_tool
-from multi_agent import route, run_specialist, SPECIALISTS
 
 load_dotenv()
+
 client = OpenAI(api_key=os.getenv("API_KEY"), base_url=os.getenv("BASE_URL"))
 MODEL = os.getenv("MODEL", "deepseek-flash")
+
+SERVER_TOKEN = os.getenv("SERVER_TOKEN", "")
+RATE_LIMIT = int(os.getenv("RATE_LIMIT", "20"))
 
 SYSTEM_PROMPT = """你是一个可以调用工具的助手。
 规则：
@@ -26,13 +32,30 @@ MAX_STEPS = 8
 
 app = FastAPI(title="我的 AI Agent API", version="0.1.0")
 
-# 每个会话的历史，放在内存里（重启就没了；生产环境应换数据库）
-SESSIONS: dict[str, list] = {}
+# ---------- 鉴权 + 限流 ----------
+_hits: dict[str, deque] = defaultdict(deque)
 
 
+def guard(x_api_key: str = Header(default="", alias="x-api-key")):
+    """鉴权 + 简单限流，挂在需要保护的接口上"""
+    if not SERVER_TOKEN:
+        raise HTTPException(status_code=500, detail="服务器未配置 SERVER_TOKEN")
+    if x_api_key != SERVER_TOKEN:
+        raise HTTPException(status_code=401, detail="无效的 API Key")
+
+    now = time.time()
+    q = _hits[x_api_key]
+    while q and now - q[0] > 60:
+        q.popleft()
+    if len(q) >= RATE_LIMIT:
+        raise HTTPException(status_code=429, detail="请求太频繁，请稍后再试")
+    q.append(now)
+
+
+# ---------- 数据结构 ----------
 class ChatRequest(BaseModel):
     message: str
-    session_id: Optional[str] = None   # 不传就自动新建一个会话
+    session_id: Optional[str] = None
 
 
 class ChatResponse(BaseModel):
@@ -46,9 +69,13 @@ class AskRequest(BaseModel):
 
 
 class AskResponse(BaseModel):
-    agent: str          # 由哪个专家回答：docs / web / calc / general / file
-    agent_desc: str     # 专家的描述，方便调用方展示
+    agent: str
+    agent_desc: str
     reply: str
+
+
+# ---------- 单 Agent 版（带 session 记忆） ----------
+SESSIONS: dict[str, list] = {}
 
 
 def to_dict(msg):
@@ -66,7 +93,6 @@ def to_dict(msg):
 
 
 def run_agent(messages):
-    """返回 (最终回答, 用到的工具名列表)"""
     tools_used = []
     for _ in range(MAX_STEPS):
         resp = client.chat.completions.create(
@@ -86,12 +112,13 @@ def run_agent(messages):
     return "已达到最大步数，停止。", tools_used
 
 
+# ---------- 接口 ----------
 @app.get("/health")
 def health():
     return {"status": "ok", "model": MODEL}
 
 
-@app.post("/chat", response_model=ChatResponse)
+@app.post("/chat", response_model=ChatResponse, dependencies=[Depends(guard)])
 def chat(req: ChatRequest):
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="message 不能为空")
@@ -107,21 +134,21 @@ def chat(req: ChatRequest):
     return ChatResponse(session_id=session_id, reply=reply, tools_used=tools_used)
 
 
-@app.delete("/sessions/{session_id}")
-def clear_session(session_id: str):
-    SESSIONS.pop(session_id, None)
-    return {"status": "cleared"}
-
-
-@app.post("/ask", response_model=AskResponse)
+@app.post("/ask", response_model=AskResponse, dependencies=[Depends(guard)])
 def ask(req: AskRequest):
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="message 不能为空")
 
-    key = route(req.message)                     # 接待员分诊
-    reply = run_specialist(key, req.message)      # 专家作答（confirm=False，不阻塞）
+    key = route(req.message)
+    reply = run_specialist(key, req.message)
     return AskResponse(
         agent=key,
         agent_desc=SPECIALISTS[key]["desc"],
         reply=reply,
     )
+
+
+@app.delete("/sessions/{session_id}", dependencies=[Depends(guard)])
+def clear_session(session_id: str):
+    SESSIONS.pop(session_id, None)
+    return {"status": "cleared"}

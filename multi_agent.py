@@ -39,16 +39,6 @@ SPECIALISTS = {
         "prompt": "你是一个友好简洁的中文助手。",
         "tools": [],
     },
-    "file": {
-        "desc": "读写本地文本文件（查看文件内容、把内容写入文件）",
-        "prompt": (
-            "你是文件管理专家。\n"
-            "1. 读取文件用 read_file，写入文件用 write_file。\n"
-            "2. 用户要求写文件时，先确认路径和内容再调用 write_file。\n"
-            "3. 完成后简要汇报，使用中文。"
-        ),
-        "tools": ["read_file", "write_file"],
-    },
 }
 
 DESCRIPTIONS = "\n".join(f"- {k}: {v['desc']}" for k, v in SPECIALISTS.items())
@@ -85,7 +75,7 @@ def schemas_for(tool_names):
     return [s for s in TOOL_SCHEMAS if s["function"]["name"] in tool_names]
 
 
-def run_specialist(key: str, question: str) -> str:
+def run_specialist(key: str, question: str, confirm: bool = False) -> str:
     spec = SPECIALISTS[key]
     allowed = set(spec["tools"])
     schemas = schemas_for(allowed)
@@ -116,7 +106,7 @@ def run_specialist(key: str, question: str) -> str:
             if tc.function.name not in allowed:
                 result = f"工具 {tc.function.name} 不在你的可用范围内"
             else:
-                result = run_tool(tc, confirm=True)
+                result = run_tool(tc, confirm=confirm)
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc.id,
@@ -129,7 +119,7 @@ def run_specialist(key: str, question: str) -> str:
 def ask(question: str):
     key = route(question)
     print(f"[接待员] 交给 {key}：{SPECIALISTS[key]['desc']}")
-    answer = run_specialist(key, question)
+    answer = run_specialist(key, question, confirm=True)
     print(f"\n[{key} 专家] {answer}\n")
 
 
