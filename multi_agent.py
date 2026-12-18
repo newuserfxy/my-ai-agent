@@ -39,6 +39,16 @@ SPECIALISTS = {
         "prompt": "你是一个友好简洁的中文助手。",
         "tools": [],
     },
+    "file": {
+        "desc": "读写本地文本文件（查看文件内容、把内容写入文件）",
+        "prompt": (
+            "你是文件管理专家。\n"
+            "1. 读取文件用 read_file，写入文件用 write_file。\n"
+            "2. 用户要求写文件时，先确认路径和内容再调用 write_file。\n"
+            "3. 完成后简要汇报，使用中文。"
+        ),
+        "tools": ["read_file", "write_file"],
+    },
 }
 
 DESCRIPTIONS = "\n".join(f"- {k}: {v['desc']}" for k, v in SPECIALISTS.items())
@@ -57,10 +67,10 @@ def route(question: str) -> str:
         ],
     )
     raw = resp.choices[0].message.content
-    print(f"  [接待员原始回复] {raw!r}")
+    # print(f"  [接待员原始回复] {raw!r}")
 
     choice = (raw or "").strip().strip(".。`\"' ").lower()
-    print(f"  [接待员解析结果] {choice!r}")
+    # print(f"  [接待员解析结果] {choice!r}")
 
     if choice not in SPECIALISTS:          # 容错：回复里夹了别的字
         for k in SPECIALISTS:
@@ -106,7 +116,7 @@ def run_specialist(key: str, question: str) -> str:
             if tc.function.name not in allowed:
                 result = f"工具 {tc.function.name} 不在你的可用范围内"
             else:
-                result = run_tool(tc)
+                result = run_tool(tc, confirm=True)
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc.id,
@@ -128,3 +138,4 @@ if __name__ == "__main__":
     ask("今天 AI 领域有什么新闻？")
     ask("帮我算一下 (23+19)*3")
     ask("你好，介绍一下你自己")
+    ask("帮我读一下 notes.txt")
