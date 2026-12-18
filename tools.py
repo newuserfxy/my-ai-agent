@@ -44,7 +44,7 @@ def write_file(path: str, content: str) -> str:
     return f"已把 {len(content)} 个字符写入 {path}"
 
 
-def web_search(query: str, max_results: int = 5) -> str:
+def web_search(query: str, max_results: int = 3) -> str:
     """用 DeepSeek Search API 搜索网页，返回格式化文本"""
     import os
     import requests
@@ -71,7 +71,7 @@ def web_search(query: str, max_results: int = 5) -> str:
     for i, r in enumerate(results, 1):
         title = r.get("title", "")
         link = r.get("url", "")
-        summary = (r.get("summary") or r.get("snippet") or "").replace("\n", " ")[:400]
+        summary = (r.get("summary") or r.get("snippet") or "").replace("\n", " ")[:200]
         date = r.get("date") or ""
         lines.append(f"{i}. {title}\n   链接：{link}\n   日期：{date}\n   摘要：{summary}")
     return "\n".join(lines)
