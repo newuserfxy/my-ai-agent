@@ -20,7 +20,7 @@ MAX_STEPS = 8
 
 
 def mcp_tools_to_openai(tools):
-    """把 MCP 的工具定义翻译成 OpenAI 的 tools 格式 —— 这一步就是 MCP 的「通用适配器」"""
+    """把 MCP 的工具定义翻译成 OpenAI 能看懂的 tools 格式（= 万能转接头）"""
     return [
         {
             "type": "function",
@@ -35,6 +35,7 @@ def mcp_tools_to_openai(tools):
 
 
 def blocks_to_text(content):
+    """把 MCP 返回的内容块里的文字拼出来"""
     parts = []
     for b in content:
         if isinstance(b, TextContent):
@@ -43,6 +44,7 @@ def blocks_to_text(content):
 
 
 def to_dict(msg):
+    """把模型回复转成可存的历史（字典）"""
     d = {"role": "assistant", "content": msg.content}
     if msg.tool_calls:
         d["tool_calls"] = [
@@ -57,6 +59,7 @@ def to_dict(msg):
 
 
 async def run_agent(mcp_client, user_input: str) -> str:
+    # ① 向 MCP 服务器要工具清单，再翻译成模型认识的格式
     listing = await mcp_client.list_tools()
     openai_tools = mcp_tools_to_openai(listing.tools)
 
@@ -73,9 +76,11 @@ async def run_agent(mcp_client, user_input: str) -> str:
         msg = resp.choices[0].message
         messages.append(to_dict(msg))
 
+        # 模型没要工具 → 它给出最终答案，结束
         if not msg.tool_calls:
             return msg.content or "（无内容）"
 
+        # 模型要调工具 → 转给 MCP 服务器执行，把结果塞回对话
         for tc in msg.tool_calls:
             name = tc.function.name
             try:
@@ -95,7 +100,7 @@ async def run_agent(mcp_client, user_input: str) -> str:
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc.id,
-                "content": text[:12000],   # 截断一下，别把上下文撑爆
+                "content": text[:12000],      # 截太长会撑爆上下文
             })
 
     return "已达到最大步数，停止。"
@@ -104,7 +109,7 @@ async def run_agent(mcp_client, user_input: str) -> str:
 async def main():
     params = StdioServerParameters(
         command=sys.executable,
-        args=["my_mcp_server.py"],        # 原来是 ["-m", "mcp_server_fetch"]
+        args=["my_mcp_server.py"],       # 原来是 ["-m", "mcp_server_fetch"]
     )
     async with Client(params) as mcp_client:
         answer = await run_agent(

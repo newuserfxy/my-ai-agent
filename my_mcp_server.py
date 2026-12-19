@@ -1,3 +1,5 @@
+"""我自己的 MCP 服务器：把 tools.py 里的函数发布成 MCP 工具"""
+
 from mcp.server import MCPServer
 
 from tools import calculator, get_current_time, get_weather, search_knowledge
@@ -10,7 +12,7 @@ mcp = MCPServer(
 
 @mcp.tool()
 def calc(expression: str) -> str:
-    """计算数学表达式，例如 2+3*4 或 (10-2)/2 这样。"""
+    """计算数学表达式，例如 2+3*4 或 (10-2)/2。"""
     return calculator(expression)
 
 
@@ -33,4 +35,4 @@ def knowledge(query: str) -> str:
 
 
 if __name__ == "__main__":
-    mcp.run()
+    mcp.run()          # 默认用 stdio 模式（等客户端来连）
