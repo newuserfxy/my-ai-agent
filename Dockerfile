@@ -7,7 +7,7 @@ WORKDIR /app
 
 # 先装依赖（依赖不变时，下次构建会复用缓存，很快）
 COPY requirements-api.txt .
-RUN pip install --no-cache-dir -r requirements-api.txt
+RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple -r requirements-api.txt
 
 # 再拷项目代码（knowledge/ 也会被拷进去）
 COPY . .
