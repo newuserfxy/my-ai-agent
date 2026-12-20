@@ -51,6 +51,12 @@
       <button type="submit" id="send">发送</button>
     </form>
 
+    <div style="padding-bottom:8px;">
+      <button type="button" id="newSession" 
+      style="padding:4px 10px;border-radius:999px;border:1px solid
+      #334155;background:#1e293b;color:#cbd5e1;cursor:pointer;font-size:12px;">🆕 新会话</button>
+    </div>
+
     <div class="examples">
       试试：
       <button type="button" class="ex">年假有几天？</button>
@@ -61,13 +67,12 @@
   </div>
 
 <script>
-  // 同源访问时用 "/ask"；如果你把 html 当本地文件打开，可改成 "https://你的域名/ask"
   const API = "/ask";
-
   const $ = (id) => document.getElementById(id);
 
-  // 读取/保存 API Key 到浏览器的 localStorage（关掉网页还在）
   let token = localStorage.getItem("agent_token") || "";
+  let sessionId = localStorage.getItem("agent_session") || "";
+
   $("apiKey").value = token;
   $("keyState").textContent = token ? "已保存" : "未设置";
 
@@ -82,7 +87,7 @@
     div.className = "bubble " + role;
 
     const textDiv = document.createElement("div");
-    textDiv.textContent = text;          // 用 textContent，避免把内容当 HTML 执行
+    textDiv.textContent = text;
     div.appendChild(textDiv);
 
     if (metaText) {
@@ -104,13 +109,16 @@
     $("send").disabled = true;
 
     try {
+      const body = { message: question };
+      if (sessionId) body.session_id = sessionId;     // 有就带上
+
       const resp = await fetch(API, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "x-api-key": token,
         },
-        body: JSON.stringify({ message: question }),
+        body: JSON.stringify(body),
       });
 
       const data = await resp.json().catch(() => ({}));
@@ -120,10 +128,15 @@
         return;
       }
 
+      if (data.session_id) {                          // 服务端给了会话号 → 记住
+        sessionId = data.session_id;
+        localStorage.setItem("agent_session", sessionId);
+      }
+
       addBubble(
         "assistant",
         data.reply,
-        `由「${data.agent}」回答 — ${data.agent_desc}`
+        `由「${data.agent}」回答 — ${data.agent_desc} · 会话 ${data.session_id}`
       );
     } catch (e) {
       addBubble("assistant", "请求失败：" + e.message);
@@ -143,6 +156,20 @@
   document.querySelectorAll(".ex").forEach((btn) => {
     btn.onclick = () => ask(btn.textContent);
   });
+
+  $("newSession").onclick = async () => {
+    if (sessionId) {
+      try {
+        await fetch("/ask/sessions/" + sessionId, {
+          method: "DELETE",
+          headers: { "x-api-key": token },
+        });
+      } catch (e) {}
+    }
+    sessionId = "";
+    localStorage.removeItem("agent_session");
+    $("chat").innerHTML = "";
+  };
 
   $("apiBase").textContent = location.origin + API;
 </script>

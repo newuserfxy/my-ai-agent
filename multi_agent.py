@@ -75,15 +75,15 @@ def schemas_for(tool_names):
     return [s for s in TOOL_SCHEMAS if s["function"]["name"] in tool_names]
 
 
-def run_specialist(key: str, question: str, confirm: bool = False) -> str:
+def run_specialist(key: str, question: str, confirm: bool = False, history: list | None = None) -> str:
     spec = SPECIALISTS[key]
     allowed = set(spec["tools"])
     schemas = schemas_for(allowed)
 
-    messages = [
-        {"role": "system", "content": spec["prompt"]},
-        {"role": "user", "content": question},
-    ]
+    messages = [{"role": "system", "content": spec["prompt"]}]
+    if history:
+        messages.extend(history)          # 之前的对话（只有 user/assistant 文本）
+    messages.append({"role": "user", "content": question})
 
     used = {}          # 记录每个工具被调了几次
 

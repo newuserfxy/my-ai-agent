@@ -78,9 +78,11 @@ class ChatResponse(BaseModel):
 
 class AskRequest(BaseModel):
     message: str
+    session_id: Optional[str] = None      # 不传就自动新建
 
 
 class AskResponse(BaseModel):
+    session_id: str                        # 返回这次用的会话号
     agent: str
     agent_desc: str
     reply: str
@@ -88,7 +90,7 @@ class AskResponse(BaseModel):
 
 # ---------- 单 Agent 版（带 session 记忆） ----------
 SESSIONS: dict[str, list] = {}
-
+ASK_SESSIONS: dict[str, list] = {}
 
 def to_dict(msg):
     d = {"role": "assistant", "content": msg.content}
@@ -151,18 +153,27 @@ def ask(req: AskRequest):
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="message 不能为空")
 
+    session_id = req.session_id or uuid.uuid4().hex[:8]
+    history = ASK_SESSIONS.setdefault(session_id, [])
+
     key = route(req.message)
-    reply = run_specialist(key, req.message)
+    reply = run_specialist(key, req.message, history=history)
+
+    history.append({"role": "user", "content": req.message})
+    history.append({"role": "assistant", "content": reply})
+    ASK_SESSIONS[session_id] = history[-10:]        # 只保留最近 10 条
+
     return AskResponse(
+        session_id=session_id,
         agent=key,
         agent_desc=SPECIALISTS[key]["desc"],
         reply=reply,
     )
 
 
-@app.delete("/sessions/{session_id}", dependencies=[Depends(guard)])
-def clear_session(session_id: str):
-    SESSIONS.pop(session_id, None)
+@app.delete("/ask/sessions/{session_id}", dependencies=[Depends(guard)])
+def clear_ask_session(session_id: str):
+    ASK_SESSIONS.pop(session_id, None)
     return {"status": "cleared"}
 
 
