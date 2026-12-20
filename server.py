@@ -12,6 +12,12 @@ from pydantic import BaseModel
 from multi_agent import SPECIALISTS, route, run_specialist
 from tools import TOOL_SCHEMAS, run_tool
 
+from pathlib import Path
+
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
 load_dotenv()
 
 client = OpenAI(api_key=os.getenv("API_KEY"), base_url=os.getenv("BASE_URL"))
@@ -31,6 +37,12 @@ SYSTEM_PROMPT = """你是一个可以调用工具的助手。
 MAX_STEPS = 8
 
 app = FastAPI(title="我的 AI Agent API", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],       # 允许任何网页来源访问这个 API
+    allow_methods=["*"],
+    allow_headers=["*"],       # 允许 x-api-key 这个请求头
+)
 
 # ---------- 鉴权 + 限流 ----------
 _hits: dict[str, deque] = defaultdict(deque)
@@ -152,3 +164,13 @@ def ask(req: AskRequest):
 def clear_session(session_id: str):
     SESSIONS.pop(session_id, None)
     return {"status": "cleared"}
+
+
+# 把 frontend 文件夹当作静态网页挂到 /ui 路径下
+BASE_DIR = Path(__file__).resolve().parent
+app.mount("/ui", StaticFiles(directory=BASE_DIR / "frontend", html=True), name="ui")
+
+
+@app.get("/")
+def root():
+    return RedirectResponse("/ui/")

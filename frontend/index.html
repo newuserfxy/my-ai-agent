@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>我的 AI Agent</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: system-ui, "Microsoft YaHei", sans-serif;
+    background: #0f172a; color: #e2e8f0;
+  }
+  .app { max-width: 760px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; min-height: 100vh; }
+  h1 { font-size: 20px; margin: 8px 0; }
+  .hint { font-size: 12px; color: #94a3b8; margin-bottom: 8px; word-break: break-all; }
+  details { background: #1e293b; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
+  details input { padding: 6px 8px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #e2e8f0; width: 60%; }
+  details button { padding: 6px 12px; border-radius: 6px; border: none; background: #38bdf8; color: #0f172a; cursor: pointer; }
+  #keyState { margin-left: 8px; color: #4ade80; }
+  #chat { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 8px 0; }
+  .bubble { max-width: 85%; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; line-height: 1.55; font-size: 15px; }
+  .bubble.user { align-self: flex-end; background: #2563eb; color: #fff; }
+  .bubble.assistant { align-self: flex-start; background: #1e293b; border: 1px solid #334155; }
+  .meta { margin-top: 6px; font-size: 12px; color: #94a3b8; }
+  form { display: flex; gap: 8px; padding: 8px 0; }
+  #msg { flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid #475569; background: #0f172a; color: #e2e8f0; font-size: 15px; }
+  #send { padding: 0 18px; border-radius: 10px; border: none; background: #38bdf8; color: #0f172a; font-size: 15px; cursor: pointer; }
+  #send:disabled { opacity: .5; cursor: not-allowed; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: #94a3b8; padding-bottom: 8px; }
+  .examples button { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; border-radius: 999px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+</style>
+</head>
+<body>
+  <div class="app">
+    <h1>🤖 我的 AI Agent</h1>
+    <div class="hint">接口地址：<span id="apiBase"></span></div>
+
+    <details>
+      <summary>🔑 API Key 设置（点开填入 SERVER_TOKEN）</summary>
+      <p>
+        <input id="apiKey" type="password" placeholder="填入你的 SERVER_TOKEN" />
+        <button id="saveKey" type="button">保存</button>
+        <span id="keyState"></span>
+      </p>
+    </details>
+
+    <div id="chat"></div>
+
+    <form id="form">
+      <input id="msg" placeholder="输入你的问题…" autocomplete="off" />
+      <button type="submit" id="send">发送</button>
+    </form>
+
+    <div class="examples">
+      试试：
+      <button type="button" class="ex">年假有几天？</button>
+      <button type="button" class="ex">帮我算 88*12</button>
+      <button type="button" class="ex">今天 AI 有什么新闻？</button>
+      <button type="button" class="ex">你好，介绍一下你自己</button>
+    </div>
+  </div>
+
+<script>
+  // 同源访问时用 "/ask"；如果你把 html 当本地文件打开，可改成 "https://你的域名/ask"
+  const API = "/ask";
+
+  const $ = (id) => document.getElementById(id);
+
+  // 读取/保存 API Key 到浏览器的 localStorage（关掉网页还在）
+  let token = localStorage.getItem("agent_token") || "";
+  $("apiKey").value = token;
+  $("keyState").textContent = token ? "已保存" : "未设置";
+
+  $("saveKey").onclick = () => {
+    token = $("apiKey").value.trim();
+    localStorage.setItem("agent_token", token);
+    $("keyState").textContent = token ? "已保存" : "未设置";
+  };
+
+  function addBubble(role, text, metaText) {
+    const div = document.createElement("div");
+    div.className = "bubble " + role;
+
+    const textDiv = document.createElement("div");
+    textDiv.textContent = text;          // 用 textContent，避免把内容当 HTML 执行
+    div.appendChild(textDiv);
+
+    if (metaText) {
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = metaText;
+      div.appendChild(meta);
+    }
+    $("chat").appendChild(div);
+    div.scrollIntoView({ behavior: "smooth", block: "end" });
+  }
+
+  async function ask(question) {
+    if (!token) {
+      alert("请先点开「API Key 设置」，填入 SERVER_TOKEN 并保存");
+      return;
+    }
+    addBubble("user", question);
+    $("send").disabled = true;
+
+    try {
+      const resp = await fetch(API, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": token,
+        },
+        body: JSON.stringify({ message: question }),
+      });
+
+      const data = await resp.json().catch(() => ({}));
+
+      if (!resp.ok) {
+        addBubble("assistant", "出错了：" + (data.detail || resp.status));
+        return;
+      }
+
+      addBubble(
+        "assistant",
+        data.reply,
+        `由「${data.agent}」回答 — ${data.agent_desc}`
+      );
+    } catch (e) {
+      addBubble("assistant", "请求失败：" + e.message);
+    } finally {
+      $("send").disabled = false;
+    }
+  }
+
+  $("form").onsubmit = (ev) => {
+    ev.preventDefault();
+    const q = $("msg").value.trim();
+    if (!q) return;
+    $("msg").value = "";
+    ask(q);
+  };
+
+  document.querySelectorAll(".ex").forEach((btn) => {
+    btn.onclick = () => ask(btn.textContent);
+  });
+
+  $("apiBase").textContent = location.origin + API;
+</script>
+</body>
+</html>
