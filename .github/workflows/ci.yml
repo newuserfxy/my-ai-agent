@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    env:
+      API_KEY: dummy
+      BASE_URL: https://api.deepseek.com
+      MODEL: deepseek-flash
+      SERVER_TOKEN: test-token
+      RATE_LIMIT: "100"
+      EMBED_API_KEY: dummy
+      EMBED_BASE_URL: https://api.siliconflow.cn/v1
+      EMBED_MODEL: BAAI/bge-m3
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-api.txt pytest
+
+      - name: Run tests
+        run: python -m pytest -q
