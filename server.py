@@ -91,6 +91,7 @@ class AskResponse(BaseModel):
 # ---------- 单 Agent 版（带 session 记忆） ----------
 SESSIONS: dict[str, list] = {}
 ASK_SESSIONS: dict[str, list] = {}
+ASK_META: dict[str, dict] = {}      # session_id → {"title": "...", "updated": 时间戳}
 
 def to_dict(msg):
     d = {"role": "assistant", "content": msg.content}
@@ -156,12 +157,19 @@ def ask(req: AskRequest):
     session_id = req.session_id or uuid.uuid4().hex[:8]
     history = ASK_SESSIONS.setdefault(session_id, [])
 
+    # 记下/更新标题与时间：标题取这个会话的第一句话的前 20 个字
+    meta = ASK_META.setdefault(session_id, {
+        "title": req.message.strip()[:20] or "新会话",
+        "updated": 0,
+    })
+    meta["updated"] = int(time.time())
+
     key = route(req.message)
     reply = run_specialist(key, req.message, history=history)
 
     history.append({"role": "user", "content": req.message})
     history.append({"role": "assistant", "content": reply})
-    ASK_SESSIONS[session_id] = history[-10:]        # 只保留最近 10 条
+    ASK_SESSIONS[session_id] = history[-10:]
 
     return AskResponse(
         session_id=session_id,
@@ -171,9 +179,38 @@ def ask(req: AskRequest):
     )
 
 
+@app.get("/ask/sessions", dependencies=[Depends(guard)])
+def list_ask_sessions():
+    """列出所有会话（新的在前）"""
+    items = []
+    for sid, msgs in ASK_SESSIONS.items():
+        meta = ASK_META.get(sid, {})
+        items.append({
+            "session_id": sid,
+            "title": meta.get("title", "新会话"),
+            "messages": len(msgs),
+            "updated": meta.get("updated", 0),
+        })
+    items.sort(key=lambda x: x["updated"], reverse=True)
+    return {"sessions": items}
+
+
+@app.get("/ask/sessions/{session_id}", dependencies=[Depends(guard)])
+def get_ask_session(session_id: str):
+    """取回某个会话的完整问答（用来在网页上“翻开旧对话”）"""
+    if session_id not in ASK_SESSIONS:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    return {
+        "session_id": session_id,
+        "title": ASK_META.get(session_id, {}).get("title", "新会话"),
+        "messages": ASK_SESSIONS[session_id],
+    }
+
+
 @app.delete("/ask/sessions/{session_id}", dependencies=[Depends(guard)])
 def clear_ask_session(session_id: str):
     ASK_SESSIONS.pop(session_id, None)
+    ASK_META.pop(session_id, None)
     return {"status": "cleared"}
 
 

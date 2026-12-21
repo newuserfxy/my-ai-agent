@@ -6,28 +6,38 @@
 <title>我的 AI Agent</title>
 <style>
   * { box-sizing: border-box; }
-  body {
-    margin: 0; font-family: system-ui, "Microsoft YaHei", sans-serif;
-    background: #0f172a; color: #e2e8f0;
-  }
-  .app { max-width: 760px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; min-height: 100vh; }
-  h1 { font-size: 20px; margin: 8px 0; }
-  .hint { font-size: 12px; color: #94a3b8; margin-bottom: 8px; word-break: break-all; }
-  details { background: #1e293b; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
-  details input { padding: 6px 8px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #e2e8f0; width: 60%; }
-  details button { padding: 6px 12px; border-radius: 6px; border: none; background: #38bdf8; color: #0f172a; cursor: pointer; }
-  #keyState { margin-left: 8px; color: #4ade80; }
-  #chat { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 8px 0; }
-  .bubble { max-width: 85%; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; line-height: 1.55; font-size: 15px; }
-  .bubble.user { align-self: flex-end; background: #2563eb; color: #fff; }
-  .bubble.assistant { align-self: flex-start; background: #1e293b; border: 1px solid #334155; }
-  .meta { margin-top: 6px; font-size: 12px; color: #94a3b8; }
-  form { display: flex; gap: 8px; padding: 8px 0; }
-  #msg { flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid #475569; background: #0f172a; color: #e2e8f0; font-size: 15px; }
-  #send { padding: 0 18px; border-radius: 10px; border: none; background: #38bdf8; color: #0f172a; font-size: 15px; cursor: pointer; }
-  #send:disabled { opacity: .5; cursor: not-allowed; }
-  .examples { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: #94a3b8; padding-bottom: 8px; }
-  .examples button { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; border-radius: 999px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+  body { margin:0; font-family: system-ui, "Microsoft YaHei", sans-serif; background:#0f172a; color:#e2e8f0; }
+  .app { max-width: 980px; margin:0 auto; padding:16px; display:flex; flex-direction:column; min-height:100vh; }
+  h1 { font-size:20px; margin:8px 0; }
+  .hint { font-size:12px; color:#94a3b8; margin-bottom:8px; word-break:break-all; }
+  details { background:#1e293b; border-radius:8px; padding:8px 12px; margin-bottom:12px; font-size:13px; }
+  details input { padding:6px 8px; border-radius:6px; border:1px solid #475569; background:#0f172a; color:#e2e8f0; width:60%; }
+  details button { padding:6px 12px; border-radius:6px; border:none; background:#38bdf8; color:#0f172a; cursor:pointer; }
+  #keyState { margin-left:8px; color:#4ade80; }
+
+  .layout { display:flex; gap:12px; flex:1; min-height:0; }
+
+  .sidebar { width:210px; flex-shrink:0; background:#111827; border:1px solid #1f2937; border-radius:10px; padding:8px; display:flex; flex-direction:column; }
+  .side-head { display:flex; justify-content:space-between; align-items:center; font-size:13px; color:#94a3b8; margin-bottom:6px; }
+  .side-head button { font-size:12px; padding:4px 8px; border-radius:999px; border:1px solid #334155; background:#1e293b; color:#cbd5e1; cursor:pointer; }
+  #sessionList { overflow-y:auto; display:flex; flex-direction:column; gap:4px; }
+  .sess-item { font-size:13px; padding:6px 8px; border-radius:6px; cursor:pointer; color:#cbd5e1; border:1px solid transparent; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sess-item:hover { background:#1e293b; }
+  .sess-item.active { background:#1e3a8a; border-color:#2563eb; color:#fff; }
+
+  .main { flex:1; display:flex; flex-direction:column; min-width:0; }
+  #chat { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding:8px 0; }
+  .bubble { max-width:85%; padding:10px 14px; border-radius:12px; white-space:pre-wrap; line-height:1.55; font-size:15px; }
+  .bubble.user { align-self:flex-end; background:#2563eb; color:#fff; }
+  .bubble.assistant { align-self:flex-start; background:#1e293b; border:1px solid #334155; }
+  .meta { margin-top:6px; font-size:12px; color:#94a3b8; }
+  form { display:flex; gap:8px; padding:8px 0; }
+  #msg { flex:1; padding:10px 12px; border-radius:10px; border:1px solid #475569; background:#0f172a; color:#e2e8f0; font-size:15px; }
+  #send { padding:0 18px; border-radius:10px; border:none; background:#38bdf8; color:#0f172a; font-size:15px; cursor:pointer; }
+  #send:disabled { opacity:.5; cursor:not-allowed; }
+  .examples { display:flex; flex-wrap:wrap; gap:8px; font-size:12px; color:#94a3b8; padding-bottom:8px; }
+  .examples button { background:#1e293b; color:#cbd5e1; border:1px solid #334155; border-radius:999px; padding:4px 10px; cursor:pointer; font-size:12px; }
+  @media (max-width: 700px) { .sidebar { display:none; } }
 </style>
 </head>
 <body>
@@ -44,25 +54,29 @@
       </p>
     </details>
 
-    <div id="chat"></div>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="side-head">
+          <span>历史会话</span>
+          <button type="button" id="newSession">＋ 新对话</button>
+        </div>
+        <div id="sessionList"></div>
+      </aside>
 
-    <form id="form">
-      <input id="msg" placeholder="输入你的问题…" autocomplete="off" />
-      <button type="submit" id="send">发送</button>
-    </form>
-
-    <div style="padding-bottom:8px;">
-      <button type="button" id="newSession" 
-      style="padding:4px 10px;border-radius:999px;border:1px solid
-      #334155;background:#1e293b;color:#cbd5e1;cursor:pointer;font-size:12px;">🆕 新会话</button>
-    </div>
-
-    <div class="examples">
-      试试：
-      <button type="button" class="ex">年假有几天？</button>
-      <button type="button" class="ex">帮我算 88*12</button>
-      <button type="button" class="ex">今天 AI 有什么新闻？</button>
-      <button type="button" class="ex">你好，介绍一下你自己</button>
+      <main class="main">
+        <div id="chat"></div>
+        <form id="form">
+          <input id="msg" placeholder="输入你的问题…" autocomplete="off" />
+          <button type="submit" id="send">发送</button>
+        </form>
+        <div class="examples">
+          试试：
+          <button type="button" class="ex">年假有几天？</button>
+          <button type="button" class="ex">帮我算 88*12</button>
+          <button type="button" class="ex">今天 AI 有什么新闻？</button>
+          <button type="button" class="ex">你好，介绍一下你自己</button>
+        </div>
+      </main>
     </div>
   </div>
 
@@ -80,6 +94,7 @@
     token = $("apiKey").value.trim();
     localStorage.setItem("agent_token", token);
     $("keyState").textContent = token ? "已保存" : "未设置";
+    refreshSessions();
   };
 
   function addBubble(role, text, metaText) {
@@ -100,6 +115,42 @@
     div.scrollIntoView({ behavior: "smooth", block: "end" });
   }
 
+  function clearChat() { $("chat").innerHTML = ""; }
+
+  // ① 拉“会话封面列表”，画到左侧
+  async function refreshSessions() {
+    if (!token) { $("sessionList").innerHTML = ""; return; }
+    try {
+      const r = await fetch("/ask/sessions", { headers: { "x-api-key": token } });
+      if (!r.ok) return;
+      const data = await r.json();
+      const box = $("sessionList");
+      box.innerHTML = "";
+      data.sessions.forEach((s) => {
+        const item = document.createElement("div");
+        item.className = "sess-item" + (s.session_id === sessionId ? " active" : "");
+        item.textContent = s.title || s.session_id;
+        item.title = `会话 ${s.session_id} · ${s.messages} 条`;
+        item.onclick = () => loadSession(s.session_id);
+        box.appendChild(item);
+      });
+    } catch (e) {}
+  }
+
+  // ② 点某个会话 → 拉它的对话内容，重画气泡
+  async function loadSession(id) {
+    try {
+      const r = await fetch("/ask/sessions/" + id, { headers: { "x-api-key": token } });
+      if (!r.ok) return;
+      const data = await r.json();
+      sessionId = id;
+      localStorage.setItem("agent_session", sessionId);
+      clearChat();
+      data.messages.forEach((m) => addBubble(m.role, m.content));
+      refreshSessions();
+    } catch (e) {}
+  }
+
   async function ask(question) {
     if (!token) {
       alert("请先点开「API Key 设置」，填入 SERVER_TOKEN 并保存");
@@ -110,17 +161,13 @@
 
     try {
       const body = { message: question };
-      if (sessionId) body.session_id = sessionId;     // 有就带上
+      if (sessionId) body.session_id = sessionId;
 
       const resp = await fetch(API, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": token,
-        },
+        headers: { "Content-Type": "application/json", "x-api-key": token },
         body: JSON.stringify(body),
       });
-
       const data = await resp.json().catch(() => ({}));
 
       if (!resp.ok) {
@@ -128,16 +175,13 @@
         return;
       }
 
-      if (data.session_id) {                          // 服务端给了会话号 → 记住
+      if (data.session_id) {
         sessionId = data.session_id;
         localStorage.setItem("agent_session", sessionId);
       }
 
-      addBubble(
-        "assistant",
-        data.reply,
-        `由「${data.agent}」回答 — ${data.agent_desc} · 会话 ${data.session_id}`
-      );
+      addBubble("assistant", data.reply, `由「${data.agent}」回答 — ${data.agent_desc}`);
+      refreshSessions();
     } catch (e) {
       addBubble("assistant", "请求失败：" + e.message);
     } finally {
@@ -157,21 +201,21 @@
     btn.onclick = () => ask(btn.textContent);
   });
 
-  $("newSession").onclick = async () => {
-    if (sessionId) {
-      try {
-        await fetch("/ask/sessions/" + sessionId, {
-          method: "DELETE",
-          headers: { "x-api-key": token },
-        });
-      } catch (e) {}
-    }
+    // ③ 新对话：不删旧的，只是清空当前选择、开始一个新会话
+  $("newSession").onclick = () => {
     sessionId = "";
     localStorage.removeItem("agent_session");
-    $("chat").innerHTML = "";
+    clearChat();
+    refreshSessions();
   };
 
   $("apiBase").textContent = location.origin + API;
+
+  // ④ 页面打开：有 token 就拉列表；还记得上次会话就自动打开
+  if (token) {
+    refreshSessions();
+    if (sessionId) loadSession(sessionId);
+  }
 </script>
 </body>
 </html>
