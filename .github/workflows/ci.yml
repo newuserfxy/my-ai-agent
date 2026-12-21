@@ -35,3 +35,27 @@ jobs:
 
       - name: Run tests
         run: python -m pytest -q
+
+  docker:
+    needs: test                      # ← 等 test 通过才跑
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t my-ai-agent:ci .
+
+      - name: Smoke test (start container & check /health)
+        run: |
+          docker run -d --name ci-smoke -p 8000:8000 \
+            -e API_KEY=dummy \
+            -e BASE_URL=https://api.deepseek.com \
+            -e MODEL=deepseek-flash \
+            -e SERVER_TOKEN=test-token \
+            -e RATE_LIMIT=100 \
+            my-ai-agent:ci
+          sleep 5
+          curl -sf http://127.0.0.1:8000/health
+          docker logs ci-smoke
+          docker rm -f ci-smoke
