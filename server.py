@@ -214,6 +214,15 @@ def clear_ask_session(session_id: str):
     return {"status": "cleared"}
 
 
+@app.delete("/ask/sessions", dependencies=[Depends(guard)])
+def clear_all_ask_sessions():
+    """清空所有会话"""
+    count = len(ASK_SESSIONS)
+    ASK_SESSIONS.clear()
+    ASK_META.clear()
+    return {"status": "cleared", "count": count}
+
+
 # 把 frontend 文件夹当作静态网页挂到 /ui 路径下
 BASE_DIR = Path(__file__).resolve().parent
 app.mount("/ui", StaticFiles(directory=BASE_DIR / "frontend", html=True), name="ui")
