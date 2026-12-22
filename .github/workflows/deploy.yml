@@ -1,0 +1,30 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy to server via SSH
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script_stop: true
+          script: |
+            cd ~/my-ai-agent
+            git pull
+            docker build -t my-ai-agent .
+            docker rm -f agent-api
+            docker run -d --name agent-api --restart unless-stopped \
+              -p 127.0.0.1:8000:8000 --env-file .env \
+              -v ~/my-ai-agent-data:/app/data \
+              -v ~/my-ai-agent-knowledge:/app/knowledge \
+              my-ai-agent
+            docker ps
