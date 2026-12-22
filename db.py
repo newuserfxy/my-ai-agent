@@ -1,0 +1,134 @@
+"""会话存储：用 SQLite（本地文件数据库），让 /ask 的记忆重启不丢。"""
+
+import os
+import sqlite3
+import time
+from contextlib import contextmanager
+
+# 数据库文件路径（可以改）；默认放 data/sessions.db
+DB_PATH = os.getenv("DB_PATH", "data/sessions.db")
+
+
+def _connect():
+    """打开数据库连接；目录不存在就创建"""
+    d = os.path.dirname(DB_PATH)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row        # 行能按列名取值：row["title"]
+    return conn
+
+
+@contextmanager
+def _db():
+    """with _db() as conn: ...  自动 commit & 关闭连接"""
+    conn = _connect()
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def init_db():
+    """建表（不存在才建）"""
+    with _db() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                session_id TEXT PRIMARY KEY,
+                title      TEXT NOT NULL,
+                updated    INTEGER NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS messages (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                role       TEXT NOT NULL,
+                content    TEXT NOT NULL
+            )
+        """)
+
+
+def get_history(session_id: str, limit: int = 10):
+    """取某个会话最近的 N 条消息，按时间正序（老的在前）"""
+    with _db() as conn:
+        rows = conn.execute(
+            "SELECT role, content FROM messages WHERE session_id=? ORDER BY id DESC LIMIT ?",
+            (session_id, limit),
+        ).fetchall()
+    return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
+
+
+def add_message(session_id: str, role: str, content: str):
+    with _db() as conn:
+        conn.execute(
+            "INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)",
+            (session_id, role, content),
+        )
+
+
+def touch_session(session_id: str, title: str | None = None):
+    """新会话就建一行（带标题）；已存在就只更新 updated 时间（标题不变）"""
+    now = int(time.time())
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT session_id FROM sessions WHERE session_id=?", (session_id,)
+        ).fetchone()
+        if row is None:
+            conn.execute(
+                "INSERT INTO sessions (session_id, title, updated) VALUES (?, ?, ?)",
+                (session_id, title or "新会话", now),
+            )
+        else:
+            conn.execute("UPDATE sessions SET updated=? WHERE session_id=?", (now, session_id))
+
+
+def list_sessions():
+    """会话列表（新的在前），带每条有几句话"""
+    with _db() as conn:
+        rows = conn.execute("""
+            SELECT s.session_id, s.title, s.updated,
+                   (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.session_id) AS messages
+            FROM sessions s
+            ORDER BY s.updated DESC
+        """).fetchall()
+    return [
+        {"session_id": r["session_id"], "title": r["title"],
+         "messages": r["messages"], "updated": r["updated"]}
+        for r in rows
+    ]
+
+
+def get_session(session_id: str):
+    """取一个会话的全部内容；不存在返回 None"""
+    with _db() as conn:
+        s = conn.execute(
+            "SELECT session_id, title FROM sessions WHERE session_id=?", (session_id,)
+        ).fetchone()
+        if s is None:
+            return None
+        rows = conn.execute(
+            "SELECT role, content FROM messages WHERE session_id=? ORDER BY id",
+            (session_id,),
+        ).fetchall()
+    return {
+        "session_id": s["session_id"],
+        "title": s["title"],
+        "messages": [{"role": r["role"], "content": r["content"]} for r in rows],
+    }
+
+
+def delete_session(session_id: str):
+    with _db() as conn:
+        conn.execute("DELETE FROM messages WHERE session_id=?", (session_id,))
+        conn.execute("DELETE FROM sessions WHERE session_id=?", (session_id,))
+
+
+def clear_all_sessions():
+    """清空所有会话，返回清掉了几个"""
+    with _db() as conn:
+        n = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+        conn.execute("DELETE FROM messages")
+        conn.execute("DELETE FROM sessions")
+    return n
