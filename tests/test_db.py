@@ -35,3 +35,21 @@ def test_history_limit(tmp_path, monkeypatch):
     hist = db.get_history("s2", limit=10)
     assert len(hist) == 10
     assert hist[-1]["content"] == "14"
+
+
+def test_chat_messages_roundtrip(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "chat.db"))
+    db.init_db()
+
+    msgs = [{"role": "system", "content": "sys"},
+            {"role": "user", "content": "hi"}]
+    db.save_chat_messages("c1", msgs)
+    assert db.get_chat_messages("c1") == msgs
+
+    msgs.append({"role": "assistant", "content": "hello"})
+    db.save_chat_messages("c1", msgs)
+    assert len(db.get_chat_messages("c1")) == 3
+
+    db.delete_chat_session("c1")
+    assert db.get_chat_messages("c1") is None
+

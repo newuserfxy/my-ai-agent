@@ -91,7 +91,7 @@ class AskResponse(BaseModel):
 
 
 # ---------- 单 Agent 版（带 session 记忆） ----------
-SESSIONS: dict[str, list] = {}
+
 
 
 def to_dict(msg):
@@ -140,12 +140,16 @@ def chat(req: ChatRequest):
         raise HTTPException(status_code=400, detail="message 不能为空")
 
     session_id = req.session_id or uuid.uuid4().hex[:8]
-    if session_id not in SESSIONS:
-        SESSIONS[session_id] = [{"role": "system", "content": SYSTEM_PROMPT}]
 
-    messages = SESSIONS[session_id]
+    # 从数据库取历史；没有就新建（带 system 提示）
+    messages = db.get_chat_messages(session_id)
+    if messages is None:
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+
     messages.append({"role": "user", "content": req.message})
     reply, tools_used = run_agent(messages)
+
+    db.save_chat_messages(session_id, messages)     # ← 存回数据库
 
     return ChatResponse(session_id=session_id, reply=reply, tools_used=tools_used)
 
@@ -197,6 +201,12 @@ def clear_ask_session(session_id: str):
 def clear_all_ask_sessions():
     count = db.clear_all_sessions()
     return {"status": "cleared", "count": count}
+
+
+@app.delete("/sessions/{session_id}", dependencies=[Depends(guard)])
+def clear_session(session_id: str):
+    db.delete_chat_session(session_id)
+    return {"status": "cleared"}
 
 
 # 把 frontend 文件夹当作静态网页挂到 /ui 路径下

@@ -1,5 +1,5 @@
 """会话存储：用 SQLite（本地文件数据库），让 /ask 的记忆重启不丢。"""
-
+import json
 import os
 import sqlite3
 import time
@@ -46,6 +46,13 @@ def init_db():
                 session_id TEXT NOT NULL,
                 role       TEXT NOT NULL,
                 content    TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS chat_sessions (
+                session_id TEXT PRIMARY KEY,
+                messages   TEXT NOT NULL,
+                updated    INTEGER NOT NULL
             )
         """)
 
@@ -132,3 +139,33 @@ def clear_all_sessions():
         conn.execute("DELETE FROM messages")
         conn.execute("DELETE FROM sessions")
     return n
+
+
+def get_chat_messages(session_id: str):
+    """取 /chat 的完整消息列表；没有就返回 None"""
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT messages FROM chat_sessions WHERE session_id=?", (session_id,)
+        ).fetchone()
+    if row is None:
+        return None
+    return json.loads(row["messages"])
+
+
+def save_chat_messages(session_id: str, messages: list):
+    """把整串消息存成 JSON（有就覆盖，没有就插入）"""
+    data = json.dumps(messages, ensure_ascii=False)
+    now = int(time.time())
+    with _db() as conn:
+        conn.execute("""
+            INSERT INTO chat_sessions (session_id, messages, updated)
+            VALUES (?, ?, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+                messages = excluded.messages,
+                updated  = excluded.updated
+        """, (session_id, data, now))
+
+
+def delete_chat_session(session_id: str):
+    with _db() as conn:
+        conn.execute("DELETE FROM chat_sessions WHERE session_id=?", (session_id,))
