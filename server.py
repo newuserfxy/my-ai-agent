@@ -1,4 +1,5 @@
 import os
+import logging
 import time
 import uuid
 import db
@@ -6,7 +7,7 @@ from collections import defaultdict, deque
 from typing import Optional
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile, File
 from openai import OpenAI
 from pydantic import BaseModel
 
@@ -18,7 +19,6 @@ from pathlib import Path
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi import UploadFile, File
 
 load_dotenv()
 
@@ -39,7 +39,15 @@ SYSTEM_PROMPT = """你是一个可以调用工具的助手。
 MAX_STEPS = 8
 
 app = FastAPI(title="我的 AI Agent API", version="0.1.0")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logger = logging.getLogger("agent")
 
+START_TIME = time.time()
+STATS = {
+    "requests": 0,
+    "errors": 0,
+    "by_path": {},
+}
 KNOWLEDGE_DIR = Path(__file__).resolve().parent / "knowledge"
 KNOWLEDGE_DIR.mkdir(exist_ok=True)
 
@@ -63,6 +71,21 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],       # 允许 x-api-key 这个请求头
 )
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    t0 = time.time()
+    response = await call_next(request)
+    ms = (time.time() - t0) * 1000
+
+    path = request.url.path
+    STATS["requests"] += 1
+    STATS["by_path"][path] = STATS["by_path"].get(path, 0) + 1
+    if response.status_code >= 400:
+        STATS["errors"] += 1
+
+    logger.info("%s %s -> %s (%.0f ms)", request.method, path, response.status_code, ms)
+    return response
 
 # ---------- 鉴权 + 限流 ----------
 _hits: dict[str, deque] = defaultdict(deque)
@@ -269,3 +292,15 @@ def delete_knowledge_file(name: str):
     p.unlink()
     _refresh_knowledge_caches()
     return {"deleted": safe}
+
+
+@app.get("/stats", dependencies=[Depends(guard)])
+def stats():
+    return {
+        "uptime_seconds": int(time.time() - START_TIME),
+        "requests": STATS["requests"],
+        "errors": STATS["errors"],
+        "by_path": STATS["by_path"],
+        "ask_sessions": len(db.list_sessions()),
+        "chat_sessions": db.count_chat_sessions(),
+    }

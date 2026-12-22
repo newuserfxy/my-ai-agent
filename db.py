@@ -169,3 +169,8 @@ def save_chat_messages(session_id: str, messages: list):
 def delete_chat_session(session_id: str):
     with _db() as conn:
         conn.execute("DELETE FROM chat_sessions WHERE session_id=?", (session_id,))
+
+
+def count_chat_sessions():
+    with _db() as conn:
+        return conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0]

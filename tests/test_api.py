@@ -51,3 +51,12 @@ def test_rate_limit(monkeypatch):
     ]
     assert codes[:2] == [200, 200]
     assert codes[2] == 429
+
+def test_stats(monkeypatch):
+    monkeypatch.setattr(server, "SERVER_TOKEN", "test-token")
+    client = TestClient(server.app)
+    r = client.get("/stats", headers={"x-api-key": "test-token"})
+    assert r.status_code == 200
+    d = r.json()
+    for k in ("uptime_seconds", "requests", "errors", "by_path"):
+        assert k in d
