@@ -57,6 +57,16 @@
       </p>
     </details>
 
+    <details>
+      <summary>📚 知识库（上传 .md / .txt，马上可提问）</summary>
+      <p>
+        <input type="file" id="kFile" accept=".md,.txt" />
+        <button type="button" id="kUpload">上传</button>
+        <span id="kState" style="margin-left:8px;color:#4ade80;"></span>
+      </p>
+      <div id="kList" style="font-size:13px;color:#cbd5e1;"></div>
+    </details>
+
     <div class="layout">
       <aside class="sidebar">
         <div class="side-head">
@@ -254,9 +264,67 @@
 
   $("apiBase").textContent = location.origin + API;
 
+    // ---------- 知识库 ----------
+  async function refreshKnowledge() {
+    if (!token) return;
+    try {
+      const r = await fetch("/knowledge/files", { headers: { "x-api-key": token } });
+      if (!r.ok) return;
+      const data = await r.json();
+      const box = $("kList");
+      box.innerHTML = "";
+      data.files.forEach((f) => {
+        const line = document.createElement("div");
+        line.style.display = "flex";
+        line.style.justifyContent = "space-between";
+        line.style.padding = "2px 0";
+
+        const name = document.createElement("span");
+        name.textContent = `${f.name}  (${f.size} 字节)`;
+
+        const del = document.createElement("span");
+        del.textContent = "×";
+        del.style.cursor = "pointer";
+        del.style.color = "#64748b";
+        del.title = "删除这个文档";
+        del.onclick = async () => {
+          await fetch("/knowledge/files/" + encodeURIComponent(f.name), {
+            method: "DELETE",
+            headers: { "x-api-key": token },
+          });
+          refreshKnowledge();
+        };
+
+        line.appendChild(name);
+        line.appendChild(del);
+        box.appendChild(line);
+      });
+    } catch (e) {}
+  }
+
+  $("kUpload").onclick = async () => {
+    const f = $("kFile").files[0];
+    if (!f) { alert("先选一个 .md 或 .txt 文件"); return; }
+
+    const fd = new FormData();
+    fd.append("file", f);        // 字段名必须叫 file（和后端参数名对上）
+
+    const r = await fetch("/knowledge/upload", {
+      method: "POST",
+      headers: { "x-api-key": token },     // ⚠️ 不要手动设 Content-Type！
+      body: fd,
+    });
+    const data = await r.json().catch(() => ({}));
+    $("kState").textContent = r.ok
+      ? `已上传 ${data.filename}`
+      : "上传失败：" + (data.detail || r.status);
+    refreshKnowledge();
+  };
+
   // ④ 页面打开：有 token 就拉列表；还记得上次会话就自动打开
   if (token) {
     refreshSessions();
+    refreshKnowledge();
     if (sessionId) loadSession(sessionId);
   }
 </script>

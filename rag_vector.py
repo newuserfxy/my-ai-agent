@@ -93,3 +93,8 @@ def search_knowledge(query: str) -> str:
         c = idx["chunks"][i]
         parts.append(f"【{c['source']}】\n{c['text']}")
     return "\n\n".join(parts)
+
+def reset_cache():
+    """知识库变了之后调用，让下一次检索重建索引"""
+    global _index_cache
+    _index_cache = None

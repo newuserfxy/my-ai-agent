@@ -18,6 +18,7 @@ from pathlib import Path
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi import UploadFile, File
 
 load_dotenv()
 
@@ -38,6 +39,23 @@ SYSTEM_PROMPT = """你是一个可以调用工具的助手。
 MAX_STEPS = 8
 
 app = FastAPI(title="我的 AI Agent API", version="0.1.0")
+
+KNOWLEDGE_DIR = Path(__file__).resolve().parent / "knowledge"
+KNOWLEDGE_DIR.mkdir(exist_ok=True)
+
+def _refresh_knowledge_caches():
+    """知识库变化后，清掉两套检索的内存缓存"""
+    try:
+        import rag_vector
+        rag_vector.reset_cache()
+    except Exception:
+        pass
+    try:
+        import rag_hybrid
+        rag_hybrid.reset_cache()
+    except Exception:
+        pass
+
 db.init_db()          # 启动时建表（已存在则不动）
 app.add_middleware(
     CORSMiddleware,
@@ -217,3 +235,37 @@ app.mount("/ui", StaticFiles(directory=BASE_DIR / "frontend", html=True), name="
 @app.get("/")
 def root():
     return RedirectResponse("/ui/")
+
+@app.get("/knowledge/files", dependencies=[Depends(guard)])
+def list_knowledge_files():
+    items = []
+    for p in sorted(KNOWLEDGE_DIR.iterdir()):
+        if p.is_file() and p.suffix.lower() in (".md", ".txt"):
+            items.append({"name": p.name, "size": p.stat().st_size})
+    return {"files": items}
+
+
+@app.post("/knowledge/upload", dependencies=[Depends(guard)])
+async def upload_knowledge_file(file: UploadFile = File(...)):
+    name = os.path.basename(file.filename or "")        # 只取文件名，防目录穿越
+    if not name.lower().endswith((".md", ".txt")):
+        raise HTTPException(status_code=400, detail="只支持 .md 或 .txt 文件")
+
+    content = await file.read()
+    if len(content) > 1_000_000:
+        raise HTTPException(status_code=400, detail="文件太大（上限 1MB）")
+
+    (KNOWLEDGE_DIR / name).write_bytes(content)
+    _refresh_knowledge_caches()
+    return {"filename": name, "size": len(content)}
+
+
+@app.delete("/knowledge/files/{name}", dependencies=[Depends(guard)])
+def delete_knowledge_file(name: str):
+    safe = os.path.basename(name)
+    p = KNOWLEDGE_DIR / safe
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail="文件不存在")
+    p.unlink()
+    _refresh_knowledge_caches()
+    return {"deleted": safe}
