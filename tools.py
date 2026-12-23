@@ -77,21 +77,25 @@ def web_search(query: str, max_results: int = 3) -> str:
     return "\n".join(lines)
 
 
-# 可选：知识库工具（优先混合版 → 向量版 → 关键词版）
+# 可选：知识库工具（优先 精排版 → 混合版 → 向量版 → 关键词版）
 try:
-    from rag_hybrid import search_knowledge
+    from rag_rerank import search_knowledge
     HAS_RAG = True
 except Exception:
     try:
-        from rag_vector import search_knowledge
+        from rag_hybrid import search_knowledge
         HAS_RAG = True
     except Exception:
         try:
-            from rag import search_knowledge
+            from rag_vector import search_knowledge
             HAS_RAG = True
         except Exception:
-            search_knowledge = None
-            HAS_RAG = False
+            try:
+                from rag import search_knowledge
+                HAS_RAG = True
+            except Exception:
+                search_knowledge = None
+                HAS_RAG = False
 
 
 # ==================== 2. 工具注册表 ====================

@@ -63,6 +63,11 @@ def _refresh_knowledge_caches():
         rag_hybrid.reset_cache()
     except Exception:
         pass
+    try:
+        import rag_rerank
+        rag_rerank.reset_cache()        # ← 新增
+    except Exception:
+        pass
 
 db.init_db()          # 启动时建表（已存在则不动）
 app.add_middleware(
