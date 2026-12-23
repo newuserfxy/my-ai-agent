@@ -174,3 +174,59 @@ def delete_chat_session(session_id: str):
 def count_chat_sessions():
     with _db() as conn:
         return conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0]
+
+
+def list_chat_sessions():
+    """列出所有 /chat 会话（新的在前）：session_id、title(第一句用户话)、messages 条数、updated"""
+    with _db() as conn:
+        rows = conn.execute(
+            "SELECT session_id, messages, updated FROM chat_sessions ORDER BY updated DESC"
+        ).fetchall()
+
+    out = []
+    for r in rows:
+        try:
+            msgs = json.loads(r["messages"])
+        except Exception:
+            msgs = []
+
+        title = "新会话"
+        for m in msgs:
+            if m.get("role") == "user" and m.get("content"):
+                title = m["content"].strip()[:20]
+                break
+
+        shown = [m for m in msgs if m.get("role") in ("user", "assistant") and m.get("content")]
+        out.append({
+            "session_id": r["session_id"],
+            "title": title,
+            "messages": len(shown),
+            "updated": r["updated"],
+        })
+    return out
+
+
+def get_chat_session(session_id: str):
+    """取 /chat 会话里能显示给用户的部分（只要 user / assistant 的文字）"""
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT messages FROM chat_sessions WHERE session_id=?", (session_id,)
+        ).fetchone()
+    if row is None:
+        return None
+
+    msgs = json.loads(row["messages"])
+    shown = [
+        {"role": m["role"], "content": m["content"]}
+        for m in msgs
+        if m.get("role") in ("user", "assistant") and m.get("content")
+    ]
+    return {"session_id": session_id, "messages": shown}
+
+
+def clear_all_chat_sessions():
+    """清空所有 /chat 会话"""
+    with _db() as conn:
+        n = conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0]
+        conn.execute("DELETE FROM chat_sessions")
+    return n

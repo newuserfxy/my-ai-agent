@@ -10,15 +10,19 @@
   .app { max-width: 980px; margin:0 auto; padding:16px; display:flex; flex-direction:column; min-height:100vh; }
   h1 { font-size:20px; margin:8px 0; }
   .hint { font-size:12px; color:#94a3b8; margin-bottom:8px; word-break:break-all; }
+
+  .mode { display:flex; gap:8px; margin-bottom:12px; }
+  .mode-btn { padding:6px 14px; border-radius:999px; border:1px solid #334155; background:#1e293b; color:#cbd5e1; cursor:pointer; font-size:13px; }
+  .mode-btn.active { background:#2563eb; border-color:#3b82f6; color:#fff; }
+
   details { background:#1e293b; border-radius:8px; padding:8px 12px; margin-bottom:12px; font-size:13px; }
   details input { padding:6px 8px; border-radius:6px; border:1px solid #475569; background:#0f172a; color:#e2e8f0; width:60%; }
   details button { padding:6px 12px; border-radius:6px; border:none; background:#38bdf8; color:#0f172a; cursor:pointer; }
   #keyState { margin-left:8px; color:#4ade80; }
 
   .layout { display:flex; gap:12px; flex:1; min-height:0; }
-
   .sidebar { width:210px; flex-shrink:0; background:#111827; border:1px solid #1f2937; border-radius:10px; padding:8px; display:flex; flex-direction:column; }
-  .side-head { display:flex; justify-content:space-between; align-items:center; font-size:13px; color:#94a3b8; margin-bottom:6px; }
+  .side-head { display:flex; justify-content:space-between; align-items:center; font-size:13px; color:#94a3b8; margin-bottom:6px; gap:4px; }
   .side-head button { font-size:12px; padding:4px 8px; border-radius:999px; border:1px solid #334155; background:#1e293b; color:#cbd5e1; cursor:pointer; }
   #sessionList { overflow-y:auto; display:flex; flex-direction:column; gap:4px; }
   .sess-item { font-size:13px; padding:6px 8px; border-radius:6px; cursor:pointer; color:#cbd5e1; border:1px solid transparent; display:flex; justify-content:space-between; align-items:center; gap:4px; }
@@ -48,6 +52,11 @@
     <h1>🤖 我的 AI Agent</h1>
     <div class="hint">接口地址：<span id="apiBase"></span></div>
 
+    <div class="mode">
+      <button type="button" class="mode-btn" data-mode="ask">🧭 多专家</button>
+      <button type="button" class="mode-btn" data-mode="chat">🤖 单 Agent</button>
+    </div>
+
     <details>
       <summary>🔑 API Key 设置（点开填入 SERVER_TOKEN）</summary>
       <p>
@@ -73,7 +82,7 @@
           <span>历史会话</span>
           <span>
             <button type="button" id="newSession">＋ 新对话</button>
-            <button type="button" id="clearAll">🗑 清空</button>
+            <button type="button" id="clearAll">🗑</button>
           </span>
         </div>
         <div id="sessionList"></div>
@@ -97,11 +106,26 @@
   </div>
 
 <script>
-  const API = "/ask";
   const $ = (id) => document.getElementById(id);
 
   let token = localStorage.getItem("agent_token") || "";
-  let sessionId = localStorage.getItem("agent_session") || "";
+  let mode = localStorage.getItem("agent_mode") || "ask";        // "ask" | "chat"
+  let sessions = {
+    ask:  localStorage.getItem("agent_session_ask")  || "",
+    chat: localStorage.getItem("agent_session_chat") || "",
+  };
+
+  // ---- 按模式选接口 / 取会话号 ----
+  const sendUrl     = () => (mode === "ask" ? "/ask" : "/chat");
+  const listUrl     = () => (mode === "ask" ? "/ask/sessions" : "/chat/sessions");
+  const itemUrl     = (id) => (mode === "ask" ? "/ask/sessions/" + id : "/chat/sessions/" + id);
+  const deleteUrl   = (id) => (mode === "ask" ? "/ask/sessions/" + id : "/sessions/" + id);
+  const clearAllUrl = () => (mode === "ask" ? "/ask/sessions" : "/chat/sessions");
+  const curSid      = () => sessions[mode];
+  const setSid      = (id) => {
+    sessions[mode] = id || "";
+    localStorage.setItem("agent_session_" + mode, sessions[mode]);
+  };
 
   $("apiKey").value = token;
   $("keyState").textContent = token ? "已保存" : "未设置";
@@ -111,16 +135,15 @@
     localStorage.setItem("agent_token", token);
     $("keyState").textContent = token ? "已保存" : "未设置";
     refreshSessions();
+    refreshKnowledge();
   };
 
   function addBubble(role, text, metaText) {
     const div = document.createElement("div");
     div.className = "bubble " + role;
-
     const textDiv = document.createElement("div");
     textDiv.textContent = text;
     div.appendChild(textDiv);
-
     if (metaText) {
       const meta = document.createElement("div");
       meta.className = "meta";
@@ -133,18 +156,34 @@
 
   function clearChat() { $("chat").innerHTML = ""; }
 
-  // ① 拉“会话封面列表”，画到左侧
+  // ---- 模式切换 ----
+  function setMode(m) {
+    mode = m;
+    localStorage.setItem("agent_mode", m);
+    document.querySelectorAll(".mode-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mode === m);
+    });
+    clearChat();
+    refreshSessions();
+    if (curSid()) loadSession(curSid());
+  }
+
+  document.querySelectorAll(".mode-btn").forEach((b) => {
+    b.onclick = () => setMode(b.dataset.mode);
+  });
+
+  // ---- 会话列表 ----
   async function refreshSessions() {
     if (!token) { $("sessionList").innerHTML = ""; return; }
     try {
-      const r = await fetch("/ask/sessions", { headers: { "x-api-key": token } });
+      const r = await fetch(listUrl(), { headers: { "x-api-key": token } });
       if (!r.ok) return;
       const data = await r.json();
       const box = $("sessionList");
       box.innerHTML = "";
       data.sessions.forEach((s) => {
         const item = document.createElement("div");
-        item.className = "sess-item" + (s.session_id === sessionId ? " active" : "");
+        item.className = "sess-item" + (s.session_id === curSid() ? " active" : "");
         item.title = `会话 ${s.session_id} · ${s.messages} 条`;
 
         const title = document.createElement("span");
@@ -156,14 +195,13 @@
         del.textContent = "×";
         del.title = "删除这个会话";
         del.onclick = async (ev) => {
-          ev.stopPropagation();               // 别让点 × 也触发打开会话
-          await fetch("/ask/sessions/" + s.session_id, {
+          ev.stopPropagation();
+          await fetch(deleteUrl(s.session_id), {
             method: "DELETE",
             headers: { "x-api-key": token },
           });
-          if (s.session_id === sessionId) {
-            sessionId = "";
-            localStorage.removeItem("agent_session");
+          if (s.session_id === curSid()) {
+            setSid("");
             clearChat();
           }
           refreshSessions();
@@ -177,20 +215,20 @@
     } catch (e) {}
   }
 
-  // ② 点某个会话 → 拉它的对话内容，重画气泡
+  // ---- 打开某个会话 ----
   async function loadSession(id) {
     try {
-      const r = await fetch("/ask/sessions/" + id, { headers: { "x-api-key": token } });
+      const r = await fetch(itemUrl(id), { headers: { "x-api-key": token } });
       if (!r.ok) return;
       const data = await r.json();
-      sessionId = id;
-      localStorage.setItem("agent_session", sessionId);
+      setSid(id);
       clearChat();
       data.messages.forEach((m) => addBubble(m.role, m.content));
       refreshSessions();
     } catch (e) {}
   }
 
+  // ---- 发消息 ----
   async function ask(question) {
     if (!token) {
       alert("请先点开「API Key 设置」，填入 SERVER_TOKEN 并保存");
@@ -201,9 +239,9 @@
 
     try {
       const body = { message: question };
-      if (sessionId) body.session_id = sessionId;
+      if (curSid()) body.session_id = curSid();
 
-      const resp = await fetch(API, {
+      const resp = await fetch(sendUrl(), {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-api-key": token },
         body: JSON.stringify(body),
@@ -215,12 +253,15 @@
         return;
       }
 
-      if (data.session_id) {
-        sessionId = data.session_id;
-        localStorage.setItem("agent_session", sessionId);
-      }
+      if (data.session_id) setSid(data.session_id);
 
-      addBubble("assistant", data.reply, `由「${data.agent}」回答 — ${data.agent_desc}`);
+      let meta = "";
+      if (mode === "ask") {
+        meta = `由「${data.agent}」回答 — ${data.agent_desc}`;
+      } else if (data.tools_used && data.tools_used.length) {
+        meta = "用到的工具：" + data.tools_used.join("、");
+      }
+      addBubble("assistant", data.reply, meta);
       refreshSessions();
     } catch (e) {
       addBubble("assistant", "请求失败：" + e.message);
@@ -241,30 +282,26 @@
     btn.onclick = () => ask(btn.textContent);
   });
 
-    // ③ 新对话：不删旧的，只是清空当前选择、开始一个新会话
+  // ---- 新对话（不删旧，只开新的）----
   $("newSession").onclick = () => {
-    sessionId = "";
-    localStorage.removeItem("agent_session");
+    setSid("");
     clearChat();
     refreshSessions();
   };
 
-    // ④ 清空全部会话（会弹确认框）
+  // ---- 清空当前模式的全部会话 ----
   $("clearAll").onclick = async () => {
-    if (!confirm("确定要清空所有会话吗？")) return;
-    await fetch("/ask/sessions", {
+    if (!confirm("确定要清空当前模式下的所有会话吗？")) return;
+    await fetch(clearAllUrl(), {
       method: "DELETE",
       headers: { "x-api-key": token },
     });
-    sessionId = "";
-    localStorage.removeItem("agent_session");
+    setSid("");
     clearChat();
     refreshSessions();
   };
 
-  $("apiBase").textContent = location.origin + API;
-
-    // ---------- 知识库 ----------
+  // ---- 知识库（同前）----
   async function refreshKnowledge() {
     if (!token) return;
     try {
@@ -278,15 +315,12 @@
         line.style.display = "flex";
         line.style.justifyContent = "space-between";
         line.style.padding = "2px 0";
-
         const name = document.createElement("span");
         name.textContent = `${f.name}  (${f.size} 字节)`;
-
         const del = document.createElement("span");
         del.textContent = "×";
         del.style.cursor = "pointer";
         del.style.color = "#64748b";
-        del.title = "删除这个文档";
         del.onclick = async () => {
           await fetch("/knowledge/files/" + encodeURIComponent(f.name), {
             method: "DELETE",
@@ -294,7 +328,6 @@
           });
           refreshKnowledge();
         };
-
         line.appendChild(name);
         line.appendChild(del);
         box.appendChild(line);
@@ -305,13 +338,11 @@
   $("kUpload").onclick = async () => {
     const f = $("kFile").files[0];
     if (!f) { alert("先选一个 .md 或 .txt 文件"); return; }
-
     const fd = new FormData();
-    fd.append("file", f);        // 字段名必须叫 file（和后端参数名对上）
-
+    fd.append("file", f);
     const r = await fetch("/knowledge/upload", {
       method: "POST",
-      headers: { "x-api-key": token },     // ⚠️ 不要手动设 Content-Type！
+      headers: { "x-api-key": token },
       body: fd,
     });
     const data = await r.json().catch(() => ({}));
@@ -321,11 +352,16 @@
     refreshKnowledge();
   };
 
-  // ④ 页面打开：有 token 就拉列表；还记得上次会话就自动打开
+  // ---- 页面初始化 ----
+  $("apiBase").textContent = location.origin + (mode === "ask" ? "/ask" : "/chat");
+  document.querySelectorAll(".mode-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mode === mode);
+  });
+
   if (token) {
     refreshSessions();
     refreshKnowledge();
-    if (sessionId) loadSession(sessionId);
+    if (curSid()) loadSession(curSid());
   }
 </script>
 </body>

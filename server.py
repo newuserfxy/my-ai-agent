@@ -243,6 +243,24 @@ def clear_ask_session(session_id: str):
     return {"status": "cleared"}
 
 
+@app.get("/chat/sessions", dependencies=[Depends(guard)])
+def list_chat_sessions():
+    return {"sessions": db.list_chat_sessions()}
+
+
+@app.get("/chat/sessions/{session_id}", dependencies=[Depends(guard)])
+def get_chat_session(session_id: str):
+    s = db.get_chat_session(session_id)
+    if s is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    return s
+
+
+@app.delete("/chat/sessions", dependencies=[Depends(guard)])
+def clear_all_chat_sessions():
+    return {"status": "cleared", "count": db.clear_all_chat_sessions()}
+
+
 @app.delete("/ask/sessions", dependencies=[Depends(guard)])
 def clear_all_ask_sessions():
     count = db.clear_all_sessions()
