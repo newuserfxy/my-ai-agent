@@ -1,18 +1,20 @@
 name: Deploy
 
 on:
-  push:
-    branches: [main]
-  workflow_dispatch:
+  workflow_run:
+    workflows: ["CI"]        # 监听名字叫 CI 的 workflow
+    types: [completed]       # 等它“跑完”时触发
+  workflow_dispatch:         # 仍然保留手动触发
 
 jobs:
   deploy:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
-
     steps:
       - name: Deploy to server via SSH
         uses: appleboy/ssh-action@v1
         with:
+          # 下面这些不变……
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
