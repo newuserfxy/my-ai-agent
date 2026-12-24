@@ -77,6 +77,35 @@ def web_search(query: str, max_results: int = 3) -> str:
     return "\n".join(lines)
 
 
+def fetch_url(url: str, start_index: int = 0, max_length: int = 5000) -> str:
+    """用 MCP 服务器（mcp-server-fetch）抓取网页，返回 Markdown 文本"""
+    import asyncio
+    import sys
+    from mcp import Client, StdioServerParameters
+    from mcp.types import TextContent
+
+    async def _run():
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "mcp_server_fetch"],
+        )
+        async with Client(params) as client:
+            result = await client.call_tool("fetch", {
+                "url": url,
+                "start_index": int(start_index or 0),
+                "max_length": int(max_length or 5000),
+            })
+            parts = [b.text for b in result.content if isinstance(b, TextContent)]
+            text = "\n".join(parts) or "（没有返回内容）"
+            if result.is_error:
+                text = "工具返回错误：" + text
+            return text
+
+    try:
+        return asyncio.run(_run())[:8000]
+    except Exception as e:
+        return f"抓取失败：{type(e).__name__}: {e}"
+
 # 可选：知识库工具（优先 精排版 → 混合版 → 向量版 → 关键词版）
 try:
     from rag_rerank import search_knowledge
@@ -107,6 +136,7 @@ TOOLS = {
     "read_file": read_file,
     "write_file": write_file,
     "web_search": web_search,
+    "fetch_url": fetch_url, 
 }
 if HAS_RAG:
     TOOLS["search_knowledge"] = search_knowledge
@@ -198,6 +228,22 @@ TOOL_SCHEMAS = [
             },
         },
     },
+        {
+        "type": "function",
+        "function": {
+            "name": "fetch_url",
+            "description": "抓取一个网页的正文（转成 Markdown）。用户给出网址、要求总结或分析该网页时使用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "要抓取的网页地址，以 http:// 或 https:// 开头"},
+                    "start_index": {"type": "integer", "description": "从第几个字符开始取（默认 0）；内容被截断想往后看时用"},
+                    "max_length": {"type": "integer", "description": "最多取多少字符（默认 5000）"},
+                },
+                "required": ["url"],
+            },
+        },
+    },
 ]
 
 if HAS_RAG:
@@ -240,5 +286,5 @@ def run_tool(tool_call, confirm: bool = False) -> str:
         result = TOOLS[name](**args)
     except Exception as e:
         result = f"工具执行出错：{type(e).__name__}: {e}"
-    print(f"  [工具返回] {result}")
+    print(f"  [工具返回] {str(result)[:200]} …（共 {len(str(result))} 字）")
     return str(result)

@@ -39,6 +39,20 @@ SPECIALISTS = {
         "prompt": "你是一个友好简洁的中文助手。",
         "tools": [],
     },
+    "web": {
+        "desc": "实时信息、新闻、网页内容、当前时间",
+        "prompt": (
+            "你是联网信息专家。\n"
+            "1. 涉及实时信息时调用 web_search，max_results 填 3，一轮最多搜 1 次。\n"
+            "2. 用户给了网址要求总结/分析时，用 fetch_url 抓取网页内容后再回答。\n"
+            "3. 拿到结果后，挑最相关的 1~2 条作答并附链接；不要换关键词反复搜索。\n"
+            "4. 结果不足以回答，就基于已有信息作答并说明局限。\n"
+            "5. 需要当前时间用 get_current_time。\n"
+            "6. fetch_url 默认取前 5000 字；若已有内容能回答问题就直接作答，不要反复用 start_index 翻页。"
+            "7. 若前 5000 字已能回答，就直接总结，不要反复翻页。"
+        ),
+        "tools": ["web_search", "get_current_time", "fetch_url"],   # ← 加 fetch_url
+    },
 }
 
 DESCRIPTIONS = "\n".join(f"- {k}: {v['desc']}" for k, v in SPECIALISTS.items())
