@@ -47,6 +47,7 @@
   .examples { display:flex; flex-wrap:wrap; gap:8px; font-size:12px; color:#94a3b8; padding-bottom:8px; }
   .examples button { background:#1e293b; color:#cbd5e1; border:1px solid #334155; border-radius:999px; padding:4px 10px; cursor:pointer; font-size:12px; }
   @media (max-width: 700px) { .sidebar { display:none; } }
+  #stopBtn { padding:0 18px; border-radius:10px; border:none; background:#ef4444; color:#fff; font-size:15px; cursor:pointer; }
 </style>
 </head>
 <body>
@@ -99,6 +100,7 @@
         <form id="form">
           <input id="msg" placeholder="输入你的问题…" autocomplete="off" />
           <button type="submit" id="send">发送</button>
+          <button type="button" id="stopBtn" style="display:none;">⏹ 停止</button>
         </form>
         <div class="examples">
           试试：
@@ -121,6 +123,7 @@
     chat: localStorage.getItem("agent_session_chat") || "",
   };
   let streamOn = localStorage.getItem("agent_stream") === "1";
+  let streamController = null;
 
   // ---- 按模式选接口 / 会话号 ----
   const sendUrl     = () => (mode === "ask" ? "/ask" : "/chat");
@@ -142,6 +145,9 @@
   $("streamOn").onchange = () => {
     streamOn = $("streamOn").checked;
     localStorage.setItem("agent_stream", streamOn ? "1" : "0");
+  };
+  $("stopBtn").onclick = () => {
+    if (streamController) streamController.abort();
   };
 
   $("saveKey").onclick = () => {
@@ -252,6 +258,8 @@
     }
     addBubble("user", question);
     $("send").disabled = true;
+    streamController = new AbortController();
+    $("stopBtn").style.display = "";
 
     try {
       const body = { message: question };
@@ -290,6 +298,8 @@
   async function askStream(question) {
     addBubble("user", question);
     $("send").disabled = true;
+    streamController = new AbortController();
+    $("stopBtn").style.display = "";
 
     const bubble = document.createElement("div");
     bubble.className = "bubble assistant";
@@ -310,6 +320,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json", "x-api-key": token },
         body: JSON.stringify(body),
+        signal: streamController.signal,
       });
 
       if (!resp.ok) {
@@ -356,8 +367,14 @@
       }
       refreshSessions();
     } catch (e) {
-      textDiv.textContent = "请求失败：" + e.message;
+      if (e.name === "AbortError") {
+        textDiv.textContent = reply + "\n\n（已停止）";
+      } else {
+        textDiv.textContent = "请求失败：" + e.message;
+      }
     } finally {
+      streamController = null;
+      $("stopBtn").style.display = "none";
       $("send").disabled = false;
     }
   }
