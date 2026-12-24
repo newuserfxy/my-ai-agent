@@ -7,7 +7,8 @@
 <style>
   * { box-sizing: border-box; }
   body { margin:0; font-family: system-ui, "Microsoft YaHei", sans-serif; background:#0f172a; color:#e2e8f0; }
-  .app { max-width: 980px; margin:0 auto; padding:16px; display:flex; flex-direction:column; min-height:100vh; }
+  html, body { height: 100%; }
+  .app { max-width: 980px; margin:0 auto; padding:16px; display:flex; flex-direction:column; height:100vh; overflow:hidden; }
   h1 { font-size:20px; margin:8px 0; }
   .hint { font-size:12px; color:#94a3b8; margin-bottom:8px; word-break:break-all; }
 
@@ -172,10 +173,15 @@
       div.appendChild(meta);
     }
     $("chat").appendChild(div);
-    div.scrollIntoView({ behavior: "smooth", block: "end" });
+    chatScrollToBottom();
   }
 
   function clearChat() { $("chat").innerHTML = ""; }
+
+  function chatScrollToBottom() {
+    const c = $("chat");
+    c.scrollTop = c.scrollHeight;
+  }
 
   // ---- 模式切换 ----
   function setMode(m) {
@@ -309,7 +315,7 @@
     bubble.appendChild(textDiv);
     bubble.appendChild(metaDiv);
     $("chat").appendChild(bubble);
-    bubble.scrollIntoView({ behavior: "smooth", block: "end" });
+    chatScrollToBottom();
 
     let reply = "";
     try {
@@ -357,7 +363,7 @@
           } else if (evt.type === "delta") {
             reply += evt.text;
             textDiv.textContent = reply;
-            bubble.scrollIntoView({ behavior: "smooth", block: "end" });
+            chatScrollToBottom();
           } else if (evt.type === "error") {
             textDiv.textContent = "出错：" + evt.detail;
           } else if (evt.type === "done") {
