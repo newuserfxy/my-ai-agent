@@ -27,6 +27,7 @@
   .sidebar { width:210px; flex-shrink:0; background:#111827; border:1px solid #1f2937; border-radius:10px; padding:8px; display:flex; flex-direction:column; }
   .side-head { display:flex; justify-content:space-between; align-items:center; font-size:13px; color:#94a3b8; margin-bottom:6px; gap:4px; }
   .side-head button { font-size:12px; padding:4px 8px; border-radius:999px; border:1px solid #334155; background:#1e293b; color:#cbd5e1; cursor:pointer; }
+  #sessSearch { width:100%; padding:6px 8px; border-radius:6px; border:1px solid #334155; background:#0f172a; color:#e2e8f0; font-size:12px; margin-bottom:6px; }
   #sessionList { overflow-y:auto; display:flex; flex-direction:column; gap:4px; }
   .sess-item { font-size:13px; padding:6px 8px; border-radius:6px; cursor:pointer; color:#cbd5e1; border:1px solid transparent; display:flex; justify-content:space-between; align-items:center; gap:4px; }
   .sess-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -98,6 +99,7 @@
             <button type="button" id="clearAll">🗑</button>
           </span>
         </div>
+        <input id="sessSearch" placeholder="搜索会话…" />
         <div id="sessionList"></div>
       </aside>
 
@@ -124,16 +126,16 @@
   const $ = (id) => document.getElementById(id);
 
   let token = localStorage.getItem("agent_token") || "";
-  let mode = localStorage.getItem("agent_mode") || "ask";          // "ask" | "chat"
+  let mode = localStorage.getItem("agent_mode") || "ask";
   let sessions = {
     ask:  localStorage.getItem("agent_session_ask")  || "",
     chat: localStorage.getItem("agent_session_chat") || "",
   };
   let streamOn = localStorage.getItem("agent_stream") === "1";
   let streamController = null;
-  let chatLog = [];                                               // 当前显示的对话（导出用）
+  let chatLog = [];
+  let allSessions = [];        // 最近一次拉到的会话列表（供搜索过滤）
 
-  // ---- 按模式选接口 / 会话号 ----
   const sendUrl     = () => (mode === "ask" ? "/ask" : "/chat");
   const streamUrl   = () => (mode === "ask" ? "/ask/stream" : "/chat/stream");
   const listUrl     = () => (mode === "ask" ? "/ask/sessions" : "/chat/sessions");
@@ -200,7 +202,7 @@
     div.appendChild(textDiv);
 
     if (role === "user" || role === "assistant") {
-      chatLog.push({ role, content: text });       // 记录，供导出
+      chatLog.push({ role, content: text });
     }
 
     const meta = document.createElement("div");
@@ -232,16 +234,31 @@
     b.onclick = () => setMode(b.dataset.mode);
   });
 
-  // ---- 会话列表 ----
+  // ---- 会话列表：拉取 ----
   async function refreshSessions() {
-    if (!token) { $("sessionList").innerHTML = ""; return; }
+    if (!token) { allSessions = []; renderSessions(); return; }
     try {
       const r = await fetch(listUrl(), { headers: { "x-api-key": token } });
       if (!r.ok) return;
       const data = await r.json();
-      const box = $("sessionList");
-      box.innerHTML = "";
-      data.sessions.forEach((s) => {
+      allSessions = data.sessions || [];
+      renderSessions();
+    } catch (e) {}
+  }
+
+  // ---- 会话列表：按搜索词过滤并画出来 ----
+  function renderSessions() {
+    const q = ($("sessSearch").value || "").trim().toLowerCase();
+    const box = $("sessionList");
+    box.innerHTML = "";
+
+    allSessions
+      .filter((s) =>
+        !q ||
+        (s.title || "").toLowerCase().includes(q) ||
+        (s.session_id || "").toLowerCase().includes(q)
+      )
+      .forEach((s) => {
         const item = document.createElement("div");
         item.className = "sess-item" + (s.session_id === curSid() ? " active" : "");
         item.title = `会话 ${s.session_id} · ${s.messages} 条`;
@@ -272,8 +289,9 @@
         item.onclick = () => loadSession(s.session_id);
         box.appendChild(item);
       });
-    } catch (e) {}
   }
+
+  $("sessSearch").oninput = renderSessions;   // 打字就过滤
 
   // ---- 打开某个会话 ----
   async function loadSession(id) {
@@ -335,12 +353,11 @@
     }
   }
 
-  // ---- 流式发送（两种模式都支持）----
+  // ---- 流式发送 ----
   async function askStream(question) {
     addBubble("user", question);
     $("send").disabled = true;
 
-    // 先建“取消开关”（必须在 fetch 之前！）
     streamController = new AbortController();
     $("stopBtn").style.display = "";
 
@@ -410,7 +427,7 @@
             const sec = ((performance.now() - t0) / 1000).toFixed(1);
             metaDiv.textContent += ` · ⏱ ${sec}s`;
             addCopyButton(metaDiv, () => reply);
-            chatLog.push({ role: "assistant", content: reply });   // 记录进导出
+            chatLog.push({ role: "assistant", content: reply });
           }
         }
       }
@@ -447,7 +464,7 @@
     btn.onclick = () => go(btn.textContent);
   });
 
-  // ---- 新对话 / 清空全部 ----
+  // ---- 新对话 / 清空 ----
   $("newSession").onclick = () => {
     setSid("");
     clearChat();
@@ -465,7 +482,7 @@
     refreshSessions();
   };
 
-  // ---- 导出当前对话（Markdown，本地时间命名）----
+  // ---- 导出 ----
   function localStamp() {
     const d = new Date();
     const p = (n) => String(n).padStart(2, "0");
@@ -540,7 +557,7 @@
 
     const r = await fetch("/knowledge/upload", {
       method: "POST",
-      headers: { "x-api-key": token },     // 不要设 Content-Type
+      headers: { "x-api-key": token },
       body: fd,
     });
     const data = await r.json().catch(() => ({}));
