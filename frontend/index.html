@@ -11,9 +11,11 @@
   h1 { font-size:20px; margin:8px 0; }
   .hint { font-size:12px; color:#94a3b8; margin-bottom:8px; word-break:break-all; }
 
-  .mode { display:flex; gap:8px; margin-bottom:12px; }
+  .mode { display:flex; gap:8px; margin-bottom:8px; }
   .mode-btn { padding:6px 14px; border-radius:999px; border:1px solid #334155; background:#1e293b; color:#cbd5e1; cursor:pointer; font-size:13px; }
   .mode-btn.active { background:#2563eb; border-color:#3b82f6; color:#fff; }
+
+  .stream-label { display:flex; align-items:center; gap:6px; font-size:12px; color:#94a3b8; margin-bottom:10px; cursor:pointer; }
 
   details { background:#1e293b; border-radius:8px; padding:8px 12px; margin-bottom:12px; font-size:13px; }
   details input { padding:6px 8px; border-radius:6px; border:1px solid #475569; background:#0f172a; color:#e2e8f0; width:60%; }
@@ -34,8 +36,7 @@
 
   .main { flex:1; display:flex; flex-direction:column; min-width:0; }
   #chat { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding:8px 0; }
-  .bubble { max-width:85%; padding:10px 14px; border-radius:12px; white-space:pre-wrap; line-height:1.55; font-size:15px;
-   overflow-wrap:anywhere; word-break:break-word; }
+  .bubble { max-width:85%; padding:10px 14px; border-radius:12px; white-space:pre-wrap; line-height:1.55; font-size:15px; overflow-wrap:anywhere; word-break:break-word; }
   .bubble.user { align-self:flex-end; background:#2563eb; color:#fff; }
   .bubble.assistant { align-self:flex-start; background:#1e293b; border:1px solid #334155; }
   .meta { margin-top:6px; font-size:12px; color:#94a3b8; }
@@ -57,6 +58,10 @@
       <button type="button" class="mode-btn" data-mode="ask">🧭 多专家</button>
       <button type="button" class="mode-btn" data-mode="chat">🤖 单 Agent</button>
     </div>
+
+    <label class="stream-label">
+      <input type="checkbox" id="streamOn" /> ⚡ 流式输出
+    </label>
 
     <details>
       <summary>🔑 API Key 设置（点开填入 SERVER_TOKEN）</summary>
@@ -110,14 +115,16 @@
   const $ = (id) => document.getElementById(id);
 
   let token = localStorage.getItem("agent_token") || "";
-  let mode = localStorage.getItem("agent_mode") || "ask";        // "ask" | "chat"
+  let mode = localStorage.getItem("agent_mode") || "ask";          // "ask" | "chat"
   let sessions = {
     ask:  localStorage.getItem("agent_session_ask")  || "",
     chat: localStorage.getItem("agent_session_chat") || "",
   };
+  let streamOn = localStorage.getItem("agent_stream") === "1";
 
-  // ---- 按模式选接口 / 取会话号 ----
+  // ---- 按模式选接口 / 会话号 ----
   const sendUrl     = () => (mode === "ask" ? "/ask" : "/chat");
+  const streamUrl   = () => (mode === "ask" ? "/ask/stream" : "/chat/stream");
   const listUrl     = () => (mode === "ask" ? "/ask/sessions" : "/chat/sessions");
   const itemUrl     = (id) => (mode === "ask" ? "/ask/sessions/" + id : "/chat/sessions/" + id);
   const deleteUrl   = (id) => (mode === "ask" ? "/ask/sessions/" + id : "/sessions/" + id);
@@ -131,6 +138,12 @@
   $("apiKey").value = token;
   $("keyState").textContent = token ? "已保存" : "未设置";
 
+  $("streamOn").checked = streamOn;
+  $("streamOn").onchange = () => {
+    streamOn = $("streamOn").checked;
+    localStorage.setItem("agent_stream", streamOn ? "1" : "0");
+  };
+
   $("saveKey").onclick = () => {
     token = $("apiKey").value.trim();
     localStorage.setItem("agent_token", token);
@@ -139,6 +152,7 @@
     refreshKnowledge();
   };
 
+  // ---- 气泡 ----
   function addBubble(role, text, metaText) {
     const div = document.createElement("div");
     div.className = "bubble " + role;
@@ -164,6 +178,7 @@
     document.querySelectorAll(".mode-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.mode === m);
     });
+    $("apiBase").textContent = location.origin + (m === "ask" ? "/ask" : "/chat");
     clearChat();
     refreshSessions();
     if (curSid()) loadSession(curSid());
@@ -229,7 +244,7 @@
     } catch (e) {}
   }
 
-  // ---- 发消息 ----
+  // ---- 普通（非流式）发送 ----
   async function ask(question) {
     if (!token) {
       alert("请先点开「API Key 设置」，填入 SERVER_TOKEN 并保存");
@@ -271,19 +286,101 @@
     }
   }
 
+  // ---- 流式发送（两种模式都支持）----
+  async function askStream(question) {
+    addBubble("user", question);
+    $("send").disabled = true;
+
+    const bubble = document.createElement("div");
+    bubble.className = "bubble assistant";
+    const textDiv = document.createElement("div");
+    const metaDiv = document.createElement("div");
+    metaDiv.className = "meta";
+    bubble.appendChild(textDiv);
+    bubble.appendChild(metaDiv);
+    $("chat").appendChild(bubble);
+    bubble.scrollIntoView({ behavior: "smooth", block: "end" });
+
+    let reply = "";
+    try {
+      const body = { message: question };
+      if (curSid()) body.session_id = curSid();
+
+      const resp = await fetch(streamUrl(), {          // ← 按模式选 /ask/stream 或 /chat/stream
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-api-key": token },
+        body: JSON.stringify(body),
+      });
+
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        textDiv.textContent = "出错了：" + (d.detail || resp.status);
+        return;
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+
+        let idx;
+        while ((idx = buf.indexOf("\n\n")) >= 0) {
+          const raw = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          if (!raw.startsWith("data:")) continue;
+
+          let evt;
+          try { evt = JSON.parse(raw.slice(5).trim()); } catch (e) { continue; }
+
+          if (evt.type === "meta") {
+            setSid(evt.session_id);
+            if (mode === "ask") {
+              metaDiv.textContent = `由「${evt.agent}」回答 — ${evt.agent_desc}`;
+            } else {
+              metaDiv.textContent = "🤖 单 Agent";
+            }
+          } else if (evt.type === "delta") {
+            reply += evt.text;
+            textDiv.textContent = reply;
+            bubble.scrollIntoView({ behavior: "smooth", block: "end" });
+          } else if (evt.type === "error") {
+            textDiv.textContent = "出错：" + evt.detail;
+          } else if (evt.type === "done") {
+            setSid(evt.session_id);
+          }
+        }
+      }
+      refreshSessions();
+    } catch (e) {
+      textDiv.textContent = "请求失败：" + e.message;
+    } finally {
+      $("send").disabled = false;
+    }
+  }
+
+  // ---- 统一分派：流式开关一开就走流式（不论模式）----
+  function go(q) {
+    if (streamOn) askStream(q);
+    else ask(q);
+  }
+
   $("form").onsubmit = (ev) => {
     ev.preventDefault();
     const q = $("msg").value.trim();
     if (!q) return;
     $("msg").value = "";
-    ask(q);
+    go(q);
   };
 
   document.querySelectorAll(".ex").forEach((btn) => {
-    btn.onclick = () => ask(btn.textContent);
+    btn.onclick = () => go(btn.textContent);
   });
 
-  // ---- 新对话（不删旧，只开新的）----
+  // ---- 新对话 ----
   $("newSession").onclick = () => {
     setSid("");
     clearChat();
@@ -302,7 +399,7 @@
     refreshSessions();
   };
 
-  // ---- 知识库（同前）----
+  // ---- 知识库 ----
   async function refreshKnowledge() {
     if (!token) return;
     try {
@@ -316,12 +413,15 @@
         line.style.display = "flex";
         line.style.justifyContent = "space-between";
         line.style.padding = "2px 0";
+
         const name = document.createElement("span");
         name.textContent = `${f.name}  (${f.size} 字节)`;
+
         const del = document.createElement("span");
         del.textContent = "×";
         del.style.cursor = "pointer";
         del.style.color = "#64748b";
+        del.title = "删除这个文档";
         del.onclick = async () => {
           await fetch("/knowledge/files/" + encodeURIComponent(f.name), {
             method: "DELETE",
@@ -329,6 +429,7 @@
           });
           refreshKnowledge();
         };
+
         line.appendChild(name);
         line.appendChild(del);
         box.appendChild(line);
@@ -339,8 +440,10 @@
   $("kUpload").onclick = async () => {
     const f = $("kFile").files[0];
     if (!f) { alert("先选一个 .md 或 .txt 文件"); return; }
+
     const fd = new FormData();
     fd.append("file", f);
+
     const r = await fetch("/knowledge/upload", {
       method: "POST",
       headers: { "x-api-key": token },
@@ -353,7 +456,7 @@
     refreshKnowledge();
   };
 
-  // ---- 页面初始化 ----
+  // ---- 初始化 ----
   $("apiBase").textContent = location.origin + (mode === "ask" ? "/ask" : "/chat");
   document.querySelectorAll(".mode-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.mode === mode);

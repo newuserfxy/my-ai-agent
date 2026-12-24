@@ -1,9 +1,9 @@
 import os
-
+import json
 from openai import OpenAI
 from dotenv import load_dotenv
 
-from tools import TOOL_SCHEMAS, run_tool
+from tools import TOOL_SCHEMAS, run_tool, TOOLS
 
 load_dotenv()
 
@@ -121,6 +121,75 @@ def ask(question: str):
     print(f"[接待员] 交给 {key}：{SPECIALISTS[key]['desc']}")
     answer = run_specialist(key, question, confirm=True)
     print(f"\n[{key} 专家] {answer}\n")
+
+
+def stream_specialist(key: str, question: str, history: list | None = None):
+    """流式版专家：逐段 yield 回答文字（工具调用内部照常走，但过程不流式）。"""
+    spec = SPECIALISTS[key]
+    allowed = set(spec["tools"])
+    schemas = schemas_for(allowed)
+
+    messages = [{"role": "system", "content": spec["prompt"]}]
+    if history:
+        messages.extend(history)
+    messages.append({"role": "user", "content": question})
+
+    for _ in range(6):
+        kwargs = {"model": MODEL, "messages": messages, "stream": True}
+        if schemas:
+            kwargs["tools"] = schemas
+
+        stream = client.chat.completions.create(**kwargs)
+
+        content = []
+        tool_calls = {}
+
+        for chunk in stream:
+            if not chunk.choices:          # 有些 chunk 只有 usage，跳过
+                continue
+            delta = chunk.choices[0].delta
+
+            if delta.content:               # 有文字 → 记下并立刻 yield
+                content.append(delta.content)
+                yield delta.content
+
+            if delta.tool_calls:            # 有工具调用 → 先攒着
+                for td in delta.tool_calls:
+                    cur = tool_calls.setdefault(td.index, {"id": "", "name": "", "arguments": ""})
+                    if td.id:
+                        cur["id"] = td.id
+                    if td.function:
+                        if td.function.name:
+                            cur["name"] = td.function.name
+                        if td.function.arguments:
+                            cur["arguments"] += td.function.arguments
+
+        if not tool_calls:                  # 没有工具调用 → 这轮就是最终答案，结束
+            return
+
+        # 有工具调用：把 assistant 消息和工具结果补进对话，然后继续下一轮
+        messages.append({
+            "role": "assistant",
+            "content": "".join(content) or None,
+            "tool_calls": [
+                {"id": v["id"], "type": "function",
+                 "function": {"name": v["name"], "arguments": v["arguments"]}}
+                for _, v in sorted(tool_calls.items())
+            ],
+        })
+
+        for _, v in sorted(tool_calls.items()):
+            name = v["name"]
+            print(f"  [调用工具] {name}({v['arguments']})")
+            if name not in allowed:
+                result = f"工具 {name} 不在你的可用范围内"
+            else:
+                try:
+                    result = str(TOOLS[name](**json.loads(v["arguments"] or "{}")))
+                except Exception as e:
+                    result = f"工具执行出错：{type(e).__name__}: {e}"
+            print(f"  [工具返回] {result[:200]}")
+            messages.append({"role": "tool", "tool_call_id": v["id"], "content": result[:12000]})
 
 
 if __name__ == "__main__":

@@ -3,6 +3,8 @@ import logging
 import time
 import uuid
 import db
+import json
+
 from collections import defaultdict, deque
 from typing import Optional
 
@@ -11,13 +13,13 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile
 from openai import OpenAI
 from pydantic import BaseModel
 
-from multi_agent import SPECIALISTS, route, run_specialist
-from tools import TOOL_SCHEMAS, run_tool
+from multi_agent import SPECIALISTS, route, run_specialist, stream_specialist
+from tools import TOOL_SCHEMAS, run_tool, TOOLS
 
 from pathlib import Path
 
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
@@ -95,7 +97,6 @@ async def log_requests(request: Request, call_next):
 # ---------- 鉴权 + 限流 ----------
 _hits: dict[str, deque] = defaultdict(deque)
 
-
 def guard(x_api_key: str = Header(default="", alias="x-api-key")):
     """鉴权 + 简单限流，挂在需要保护的接口上"""
     if not SERVER_TOKEN:
@@ -111,23 +112,19 @@ def guard(x_api_key: str = Header(default="", alias="x-api-key")):
         raise HTTPException(status_code=429, detail="请求太频繁，请稍后再试")
     q.append(now)
 
-
 # ---------- 数据结构 ----------
 class ChatRequest(BaseModel):
     message: str
     session_id: Optional[str] = None
-
 
 class ChatResponse(BaseModel):
     session_id: str
     reply: str
     tools_used: list[str] = []
 
-
 class AskRequest(BaseModel):
     message: str
     session_id: Optional[str] = None      # 不传就自动新建
-
 
 class AskResponse(BaseModel):
     session_id: str                        # 返回这次用的会话号
@@ -135,11 +132,7 @@ class AskResponse(BaseModel):
     agent_desc: str
     reply: str
 
-
 # ---------- 单 Agent 版（带 session 记忆） ----------
-
-
-
 def to_dict(msg):
     d = {"role": "assistant", "content": msg.content}
     if msg.tool_calls:
@@ -152,7 +145,6 @@ def to_dict(msg):
             for tc in msg.tool_calls
         ]
     return d
-
 
 def run_agent(messages):
     tools_used = []
@@ -173,6 +165,57 @@ def run_agent(messages):
 
     return "已达到最大步数，停止。", tools_used
 
+def stream_agent(messages):
+    """流式版单 Agent：逐段 yield 文本；内部照常处理工具调用。"""
+    for _ in range(MAX_STEPS):
+        stream = client.chat.completions.create(
+            model=MODEL, messages=messages, tools=TOOL_SCHEMAS, stream=True
+        )
+        content = []
+        tool_calls = {}
+
+        for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta.content:
+                content.append(delta.content)
+                yield delta.content
+            if delta.tool_calls:
+                for td in delta.tool_calls:
+                    cur = tool_calls.setdefault(td.index, {"id": "", "name": "", "arguments": ""})
+                    if td.id:
+                        cur["id"] = td.id
+                    if td.function:
+                        if td.function.name:
+                            cur["name"] = td.function.name
+                        if td.function.arguments:
+                            cur["arguments"] += td.function.arguments
+
+        if not tool_calls:
+            messages.append({"role": "assistant", "content": "".join(content) or None})
+            return
+
+        messages.append({
+            "role": "assistant",
+            "content": "".join(content) or None,
+            "tool_calls": [
+                {"id": v["id"], "type": "function",
+                 "function": {"name": v["name"], "arguments": v["arguments"]}}
+                for _, v in sorted(tool_calls.items())
+            ],
+        })
+
+        for _, v in sorted(tool_calls.items()):
+            name = v["name"]
+            print(f"  [调用工具] {name}({v['arguments']})")
+            try:
+                args = json.loads(v["arguments"] or "{}")
+                result = str(TOOLS[name](**args))
+            except Exception as e:
+                result = f"工具执行出错：{type(e).__name__}: {e}"
+            print(f"  [工具返回] {result[:200]}")
+            messages.append({"role": "tool", "tool_call_id": v["id"], "content": result})
 
 # ---------- 接口 ----------
 @app.get("/health")
@@ -260,6 +303,32 @@ def get_chat_session(session_id: str):
 def clear_all_chat_sessions():
     return {"status": "cleared", "count": db.clear_all_chat_sessions()}
 
+@app.post("/chat/stream", dependencies=[Depends(guard)])
+def chat_stream(req: ChatRequest):
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail="message 不能为空")
+
+    session_id = req.session_id or uuid.uuid4().hex[:8]
+
+    messages = db.get_chat_messages(session_id)
+    if messages is None:
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages.append({"role": "user", "content": req.message})
+
+    def gen():
+        yield _sse({"type": "meta", "session_id": session_id})
+        parts = []
+        try:
+            for piece in stream_agent(messages):
+                parts.append(piece)
+                yield _sse({"type": "delta", "text": piece})
+        except Exception as e:
+            yield _sse({"type": "error", "detail": f"{type(e).__name__}: {e}"})
+
+        db.save_chat_messages(session_id, messages)
+        yield _sse({"type": "done", "session_id": session_id, "reply": "".join(parts)})
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
 
 @app.delete("/ask/sessions", dependencies=[Depends(guard)])
 def clear_all_ask_sessions():
@@ -327,3 +396,37 @@ def stats():
         "ask_sessions": len(db.list_sessions()),
         "chat_sessions": db.count_chat_sessions(),
     }
+
+
+def _sse(obj) -> str:
+    """Server-Sent Events 一条消息的格式"""
+    return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+
+
+@app.post("/ask/stream", dependencies=[Depends(guard)])
+def ask_stream(req: AskRequest):
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail="message 不能为空")
+
+    session_id = req.session_id or uuid.uuid4().hex[:8]
+    history = db.get_history(session_id, limit=10)
+    db.touch_session(session_id, req.message.strip()[:20] or "新会话")
+    key = route(req.message)
+
+    def gen():
+        yield _sse({"type": "meta", "session_id": session_id,
+                    "agent": key, "agent_desc": SPECIALISTS[key]["desc"]})
+        parts = []
+        try:
+            for piece in stream_specialist(key, req.message, history=history):
+                parts.append(piece)
+                yield _sse({"type": "delta", "text": piece})
+        except Exception as e:
+            yield _sse({"type": "error", "detail": f"{type(e).__name__}: {e}"})
+
+        reply = "".join(parts)
+        db.add_message(session_id, "user", req.message)
+        db.add_message(session_id, "assistant", reply)
+        yield _sse({"type": "done", "session_id": session_id, "reply": reply})
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
