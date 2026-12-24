@@ -6,8 +6,8 @@
 <title>我的 AI Agent</title>
 <style>
   * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, "Microsoft YaHei", sans-serif; background:#0f172a; color:#e2e8f0; }
   html, body { height: 100%; }
+  body { margin:0; font-family: system-ui, "Microsoft YaHei", sans-serif; background:#0f172a; color:#e2e8f0; }
   .app { max-width: 980px; margin:0 auto; padding:16px; display:flex; flex-direction:column; height:100vh; overflow:hidden; }
   h1 { font-size:20px; margin:8px 0; }
   .hint { font-size:12px; color:#94a3b8; margin-bottom:8px; word-break:break-all; }
@@ -41,14 +41,19 @@
   .bubble.user { align-self:flex-end; background:#2563eb; color:#fff; }
   .bubble.assistant { align-self:flex-start; background:#1e293b; border:1px solid #334155; }
   .meta { margin-top:6px; font-size:12px; color:#94a3b8; }
+  .copy-btn { cursor:pointer; color:#7dd3fc; margin-left:8px; user-select:none; }
+  .copy-btn:hover { text-decoration: underline; }
+
   form { display:flex; gap:8px; padding:8px 0; }
   #msg { flex:1; padding:10px 12px; border-radius:10px; border:1px solid #475569; background:#0f172a; color:#e2e8f0; font-size:15px; }
   #send { padding:0 18px; border-radius:10px; border:none; background:#38bdf8; color:#0f172a; font-size:15px; cursor:pointer; }
   #send:disabled { opacity:.5; cursor:not-allowed; }
+  #stopBtn { padding:0 18px; border-radius:10px; border:none; background:#ef4444; color:#fff; font-size:15px; cursor:pointer; }
+  #exportBtn { padding:0 14px; border-radius:10px; border:1px solid #334155; background:#1e293b; color:#cbd5e1; font-size:14px; cursor:pointer; }
+
   .examples { display:flex; flex-wrap:wrap; gap:8px; font-size:12px; color:#94a3b8; padding-bottom:8px; }
   .examples button { background:#1e293b; color:#cbd5e1; border:1px solid #334155; border-radius:999px; padding:4px 10px; cursor:pointer; font-size:12px; }
   @media (max-width: 700px) { .sidebar { display:none; } }
-  #stopBtn { padding:0 18px; border-radius:10px; border:none; background:#ef4444; color:#fff; font-size:15px; cursor:pointer; }
 </style>
 </head>
 <body>
@@ -102,6 +107,7 @@
           <input id="msg" placeholder="输入你的问题…" autocomplete="off" />
           <button type="submit" id="send">发送</button>
           <button type="button" id="stopBtn" style="display:none;">⏹ 停止</button>
+          <button type="button" id="exportBtn">⬇ 导出</button>
         </form>
         <div class="examples">
           试试：
@@ -125,6 +131,7 @@
   };
   let streamOn = localStorage.getItem("agent_stream") === "1";
   let streamController = null;
+  let chatLog = [];                                               // 当前显示的对话（导出用）
 
   // ---- 按模式选接口 / 会话号 ----
   const sendUrl     = () => (mode === "ask" ? "/ask" : "/chat");
@@ -147,6 +154,7 @@
     streamOn = $("streamOn").checked;
     localStorage.setItem("agent_stream", streamOn ? "1" : "0");
   };
+
   $("stopBtn").onclick = () => {
     if (streamController) streamController.abort();
   };
@@ -159,29 +167,53 @@
     refreshKnowledge();
   };
 
-  // ---- 气泡 ----
-  function addBubble(role, text, metaText) {
-    const div = document.createElement("div");
-    div.className = "bubble " + role;
-    const textDiv = document.createElement("div");
-    textDiv.textContent = text;
-    div.appendChild(textDiv);
-    if (metaText) {
-      const meta = document.createElement("div");
-      meta.className = "meta";
-      meta.textContent = metaText;
-      div.appendChild(meta);
-    }
-    $("chat").appendChild(div);
-    chatScrollToBottom();
-  }
-
-  function clearChat() { $("chat").innerHTML = ""; }
-
+  // ---- 气泡 & 滚动 ----
   function chatScrollToBottom() {
     const c = $("chat");
     c.scrollTop = c.scrollHeight;
   }
+
+  function addCopyButton(container, getText) {
+    const btn = document.createElement("span");
+    btn.className = "copy-btn";
+    btn.textContent = "📋 复制";
+    btn.onclick = async () => {
+      try {
+        const text = (typeof getText === "function") ? getText() : getText;
+        await navigator.clipboard.writeText(text);
+        btn.textContent = "✅ 已复制";
+        setTimeout(() => { btn.textContent = "📋 复制"; }, 1500);
+      } catch (e) {
+        btn.textContent = "复制失败";
+      }
+    };
+    container.appendChild(document.createTextNode(" "));
+    container.appendChild(btn);
+  }
+
+  function addBubble(role, text, metaText) {
+    const div = document.createElement("div");
+    div.className = "bubble " + role;
+
+    const textDiv = document.createElement("div");
+    textDiv.textContent = text;
+    div.appendChild(textDiv);
+
+    if (role === "user" || role === "assistant") {
+      chatLog.push({ role, content: text });       // 记录，供导出
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = metaText || "";
+    if (role === "assistant") addCopyButton(meta, text);
+    div.appendChild(meta);
+
+    $("chat").appendChild(div);
+    chatScrollToBottom();
+  }
+
+  function clearChat() { $("chat").innerHTML = ""; chatLog = []; }
 
   // ---- 模式切换 ----
   function setMode(m) {
@@ -264,10 +296,9 @@
     }
     addBubble("user", question);
     $("send").disabled = true;
-    streamController = new AbortController();
-    $("stopBtn").style.display = "";
 
     try {
+      const t0 = performance.now();
       const body = { message: question };
       if (curSid()) body.session_id = curSid();
 
@@ -285,12 +316,16 @@
 
       if (data.session_id) setSid(data.session_id);
 
+      const sec = ((performance.now() - t0) / 1000).toFixed(1);
+
       let meta = "";
       if (mode === "ask") {
         meta = `由「${data.agent}」回答 — ${data.agent_desc}`;
       } else if (data.tools_used && data.tools_used.length) {
         meta = "用到的工具：" + data.tools_used.join("、");
       }
+      meta = (meta ? meta + " · " : "") + `⏱ ${sec}s`;
+
       addBubble("assistant", data.reply, meta);
       refreshSessions();
     } catch (e) {
@@ -304,6 +339,8 @@
   async function askStream(question) {
     addBubble("user", question);
     $("send").disabled = true;
+
+    // 先建“取消开关”（必须在 fetch 之前！）
     streamController = new AbortController();
     $("stopBtn").style.display = "";
 
@@ -318,11 +355,13 @@
     chatScrollToBottom();
 
     let reply = "";
+    const t0 = performance.now();
+
     try {
       const body = { message: question };
       if (curSid()) body.session_id = curSid();
 
-      const resp = await fetch(streamUrl(), {          // ← 按模式选 /ask/stream 或 /chat/stream
+      const resp = await fetch(streamUrl(), {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-api-key": token },
         body: JSON.stringify(body),
@@ -368,6 +407,10 @@
             textDiv.textContent = "出错：" + evt.detail;
           } else if (evt.type === "done") {
             setSid(evt.session_id);
+            const sec = ((performance.now() - t0) / 1000).toFixed(1);
+            metaDiv.textContent += ` · ⏱ ${sec}s`;
+            addCopyButton(metaDiv, () => reply);
+            chatLog.push({ role: "assistant", content: reply });   // 记录进导出
           }
         }
       }
@@ -375,6 +418,7 @@
     } catch (e) {
       if (e.name === "AbortError") {
         textDiv.textContent = reply + "\n\n（已停止）";
+        if (reply) chatLog.push({ role: "assistant", content: reply });
       } else {
         textDiv.textContent = "请求失败：" + e.message;
       }
@@ -385,7 +429,7 @@
     }
   }
 
-  // ---- 统一分派：流式开关一开就走流式（不论模式）----
+  // ---- 统一分派 ----
   function go(q) {
     if (streamOn) askStream(q);
     else ask(q);
@@ -403,14 +447,13 @@
     btn.onclick = () => go(btn.textContent);
   });
 
-  // ---- 新对话 ----
+  // ---- 新对话 / 清空全部 ----
   $("newSession").onclick = () => {
     setSid("");
     clearChat();
     refreshSessions();
   };
 
-  // ---- 清空当前模式的全部会话 ----
   $("clearAll").onclick = async () => {
     if (!confirm("确定要清空当前模式下的所有会话吗？")) return;
     await fetch(clearAllUrl(), {
@@ -420,6 +463,34 @@
     setSid("");
     clearChat();
     refreshSessions();
+  };
+
+  // ---- 导出当前对话（Markdown，本地时间命名）----
+  function localStamp() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+  }
+
+  $("exportBtn").onclick = () => {
+    if (!chatLog.length) { alert("当前对话是空的，先聊两句吧"); return; }
+
+    const lines = ["# 我的 AI Agent 对话", ""];
+    chatLog.forEach((m) => {
+      lines.push(m.role === "user" ? "**你：**" : "**AI：**");
+      lines.push("");
+      lines.push(m.content);
+      lines.push("");
+    });
+    const md = lines.join("\n");
+
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "chat-" + localStamp() + ".md";
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   // ---- 知识库 ----
@@ -469,7 +540,7 @@
 
     const r = await fetch("/knowledge/upload", {
       method: "POST",
-      headers: { "x-api-key": token },
+      headers: { "x-api-key": token },     // 不要设 Content-Type
       body: fd,
     });
     const data = await r.json().catch(() => ({}));
