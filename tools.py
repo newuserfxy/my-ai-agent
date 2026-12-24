@@ -106,6 +106,12 @@ def fetch_url(url: str, start_index: int = 0, max_length: int = 5000) -> str:
     except Exception as e:
         return f"抓取失败：{type(e).__name__}: {e}"
 
+def remember(name: str, value: str) -> str:
+    """把一条关于用户的长期信息存进数据库（以后每次对话都会带上）"""
+    import db
+    db.set_memory(name, value)
+    return f"已记住：{name} = {value}"
+
 # 可选：知识库工具（优先 精排版 → 混合版 → 向量版 → 关键词版）
 try:
     from rag_rerank import search_knowledge
@@ -136,7 +142,8 @@ TOOLS = {
     "read_file": read_file,
     "write_file": write_file,
     "web_search": web_search,
-    "fetch_url": fetch_url, 
+    "fetch_url": fetch_url,
+    "remember": remember, 
 }
 if HAS_RAG:
     TOOLS["search_knowledge"] = search_knowledge
@@ -228,7 +235,7 @@ TOOL_SCHEMAS = [
             },
         },
     },
-        {
+    {
         "type": "function",
         "function": {
             "name": "fetch_url",
@@ -243,6 +250,21 @@ TOOL_SCHEMAS = [
                 "required": ["url"],
             },
         },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "remember",
+            "description": "记住一条关于用户的长期信息（称呼、偏好、常用资料等），以后每次对话都会带回给模型。用户说“记住…”时调用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "记忆的名称，比如 称呼 / 回答风格"},
+                    "value": {"type": "string", "description": "记忆的内容，比如 小明 / 喜欢简短"}
+                },
+                "required": ["name", "value"]
+            }
+        }
     },
 ]
 

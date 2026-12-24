@@ -36,8 +36,8 @@ SPECIALISTS = {
     },
     "general": {
         "desc": "其他一般性问题（闲聊、概念解释等）",
-        "prompt": "你是一个友好简洁的中文助手。",
-        "tools": [],
+        "prompt": "你是一个友好简洁的中文助手。用户说“记住…”时，调用 remember 工具把信息存下来。",
+        "tools": ["remember"],
     },
     "web": {
         "desc": "实时信息、新闻、网页内容、当前时间",
@@ -89,12 +89,13 @@ def schemas_for(tool_names):
     return [s for s in TOOL_SCHEMAS if s["function"]["name"] in tool_names]
 
 
-def run_specialist(key: str, question: str, confirm: bool = False, history: list | None = None) -> str:
+def run_specialist(key: str, question: str, confirm: bool = False, history: list | None = None, extra: str = "") -> str:
     spec = SPECIALISTS[key]
     allowed = set(spec["tools"])
     schemas = schemas_for(allowed)
 
-    messages = [{"role": "system", "content": spec["prompt"]}]
+    sys_prompt = spec["prompt"] + (("\n\n" + extra) if extra else "")
+    messages = [{"role": "system", "content": sys_prompt}]
     if history:
         messages.extend(history)          # 之前的对话（只有 user/assistant 文本）
     messages.append({"role": "user", "content": question})
@@ -137,13 +138,13 @@ def ask(question: str):
     print(f"\n[{key} 专家] {answer}\n")
 
 
-def stream_specialist(key: str, question: str, history: list | None = None):
+def stream_specialist(key: str, question: str, history: list | None = None, extra: str = ""):
     """流式版专家：逐段 yield 回答文字（工具调用内部照常走，但过程不流式）。"""
     spec = SPECIALISTS[key]
     allowed = set(spec["tools"])
     schemas = schemas_for(allowed)
-
-    messages = [{"role": "system", "content": spec["prompt"]}]
+    sys_prompt = spec["prompt"] + (("\n\n" + extra) if extra else "")
+    messages = [{"role": "system", "content": sys_prompt}]
     if history:
         messages.extend(history)
     messages.append({"role": "user", "content": question})

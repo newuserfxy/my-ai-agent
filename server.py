@@ -73,6 +73,22 @@ def _refresh_knowledge_caches():
         pass
 
 db.init_db()          # 启动时建表（已存在则不动）
+
+def _memory_block() -> str:
+    """把长期记忆拼成一段文字，拼进系统提示用；没有就返回空串"""
+    mems = db.get_memories()
+    if not mems:
+        return ""
+    lines = ["以下是关于用户的长期记忆（请遵守）："]
+    for m in mems:
+        lines.append(f"- {m['name']}: {m['value']}")
+    return "\n".join(lines)
+
+
+def _system_with_memory() -> str:
+    mem = _memory_block()
+    return SYSTEM_PROMPT + (("\n\n" + mem) if mem else "")
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],       # 允许任何网页来源访问这个 API
@@ -236,10 +252,12 @@ def chat(req: ChatRequest):
     if messages is None:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
 
+    messages[0] = {"role": "system", "content": _system_with_memory()}   # 本次带上记忆
     messages.append({"role": "user", "content": req.message})
     reply, tools_used = run_agent(messages)
 
-    db.save_chat_messages(session_id, messages)     # ← 存回数据库
+    messages[0] = {"role": "system", "content": SYSTEM_PROMPT}           # 存库前还原，别把记忆写死进去
+    db.save_chat_messages(session_id, messages)
 
     return ChatResponse(session_id=session_id, reply=reply, tools_used=tools_used)
 
@@ -255,7 +273,7 @@ def ask(req: AskRequest):
     db.touch_session(session_id, req.message.strip()[:20] or "新会话")
 
     key = route(req.message)
-    reply = run_specialist(key, req.message, history=history)
+    reply = run_specialist(key, req.message, history=history, extra=_memory_block())
 
     db.add_message(session_id, "user", req.message)      # 存进数据库
     db.add_message(session_id, "assistant", reply)
@@ -314,6 +332,7 @@ def chat_stream(req: ChatRequest):
     messages = db.get_chat_messages(session_id)
     if messages is None:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages[0] = {"role": "system", "content": _system_with_memory()}
     messages.append({"role": "user", "content": req.message})
 
     def gen():
@@ -325,7 +344,7 @@ def chat_stream(req: ChatRequest):
                 yield _sse({"type": "delta", "text": piece})
         except Exception as e:
             yield _sse({"type": "error", "detail": f"{type(e).__name__}: {e}"})
-
+        messages[0] = {"role": "system", "content": SYSTEM_PROMPT}
         db.save_chat_messages(session_id, messages)
         yield _sse({"type": "done", "session_id": session_id, "reply": "".join(parts)})
 
@@ -419,7 +438,7 @@ def ask_stream(req: AskRequest):
                     "agent": key, "agent_desc": SPECIALISTS[key]["desc"]})
         parts = []
         try:
-            for piece in stream_specialist(key, req.message, history=history):
+            for piece in stream_specialist(key, req.message, history=history, extra=_memory_block()):
                 parts.append(piece)
                 yield _sse({"type": "delta", "text": piece})
         except Exception as e:

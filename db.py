@@ -55,6 +55,13 @@ def init_db():
                 updated    INTEGER NOT NULL
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS memories (
+                name    TEXT PRIMARY KEY,
+                value   TEXT NOT NULL,
+                updated INTEGER NOT NULL
+            )
+        """)
 
 
 def get_history(session_id: str, limit: int = 10):
@@ -230,3 +237,25 @@ def clear_all_chat_sessions():
         n = conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0]
         conn.execute("DELETE FROM chat_sessions")
     return n
+
+def set_memory(name: str, value: str):
+    """写入/覆盖一条长期记忆"""
+    with _db() as conn:
+        conn.execute("""
+            INSERT INTO memories (name, value, updated) VALUES (?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET
+                value   = excluded.value,
+                updated = excluded.updated
+        """, (name, value, int(time.time())))
+
+
+def get_memories():
+    """取出所有长期记忆"""
+    with _db() as conn:
+        rows = conn.execute("SELECT name, value FROM memories ORDER BY name").fetchall()
+    return [{"name": r["name"], "value": r["value"]} for r in rows]
+
+
+def delete_memory(name: str):
+    with _db() as conn:
+        conn.execute("DELETE FROM memories WHERE name=?", (name,))
