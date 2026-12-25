@@ -112,6 +112,22 @@ def remember(name: str, value: str) -> str:
     db.set_memory(name, value)
     return f"已记住：{name} = {value}"
 
+def translate(text: str, target_lang: str) -> str:
+    """把一段文字翻译成目标语言（借助大模型）"""
+    import os
+    from openai import OpenAI
+
+    client = OpenAI(api_key=os.getenv("API_KEY"), base_url=os.getenv("BASE_URL"))
+    resp = client.chat.completions.create(
+        model=os.getenv("MODEL", "deepseek-flash"),
+        messages=[
+            {"role": "system",
+             "content": f"你是翻译。把用户输入的文本翻译成「{target_lang}」。只输出译文，不要解释。"},
+            {"role": "user", "content": text},
+        ],
+    )
+    return (resp.choices[0].message.content or "").strip()
+
 # 可选：知识库工具（优先 精排版 → 混合版 → 向量版 → 关键词版）
 try:
     from rag_rerank import search_knowledge
@@ -132,9 +148,7 @@ except Exception:
                 search_knowledge = None
                 HAS_RAG = False
 
-
 # ==================== 2. 工具注册表 ====================
-
 TOOLS = {
     "get_current_time": get_current_time,
     "calculator": calculator,
@@ -143,17 +157,17 @@ TOOLS = {
     "write_file": write_file,
     "web_search": web_search,
     "fetch_url": fetch_url,
-    "remember": remember, 
+    "remember": remember,
+    "translate": translate, 
 }
+
 if HAS_RAG:
     TOOLS["search_knowledge"] = search_knowledge
 
 # 需要人工确认的危险工具
 DANGEROUS = {"write_file"}
 
-
 # ==================== 3. 给模型看的"工具说明书" ====================
-
 TOOL_SCHEMAS = [
     {
         "type": "function",
@@ -263,6 +277,21 @@ TOOL_SCHEMAS = [
                     "value": {"type": "string", "description": "记忆的内容，比如 小明 / 喜欢简短"}
                 },
                 "required": ["name", "value"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "translate",
+            "description": "把一段文字翻译成指定语言。用户要求翻译时使用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "要翻译的原文"},
+                    "target_lang": {"type": "string", "description": "目标语言，如 中文 / English / 日本語"}
+                },
+                "required": ["text", "target_lang"]
             }
         }
     },

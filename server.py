@@ -85,9 +85,27 @@ def _memory_block() -> str:
     return "\n".join(lines)
 
 
-def _system_with_memory() -> str:
+def _lang_hint(question: str) -> str:
+    """超简单的语言判断：问题里有汉字 → 中文；否则 → 英文"""
+    for ch in question:
+        if "\u4e00" <= ch <= "\u9fff":
+            return "用户使用中文提问，请用中文回答。"
+    return "The user is writing in English; please answer in English。"
+
+
+def _extra_for(question: str) -> str:
+    """要给模型的“额外说明”：长期记忆 + 语言提示"""
+    parts = []
     mem = _memory_block()
-    return SYSTEM_PROMPT + (("\n\n" + mem) if mem else "")
+    if mem:
+        parts.append(mem)
+    parts.append(_lang_hint(question))
+    return "\n\n".join(parts)
+
+
+def _system_with_memory(question: str = "") -> str:
+    extra = _extra_for(question) if question else _memory_block()
+    return SYSTEM_PROMPT + (("\n\n" + extra) if extra else "")
 
 app.add_middleware(
     CORSMiddleware,
@@ -252,7 +270,7 @@ def chat(req: ChatRequest):
     if messages is None:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
 
-    messages[0] = {"role": "system", "content": _system_with_memory()}   # 本次带上记忆
+    messages[0] = {"role": "system", "content": _system_with_memory(req.message)}   # 本次带上记忆
     messages.append({"role": "user", "content": req.message})
     reply, tools_used = run_agent(messages)
 
@@ -261,6 +279,33 @@ def chat(req: ChatRequest):
 
     return ChatResponse(session_id=session_id, reply=reply, tools_used=tools_used)
 
+@app.post("/chat/stream", dependencies=[Depends(guard)])
+def chat_stream(req: ChatRequest):
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail="message 不能为空")
+
+    session_id = req.session_id or uuid.uuid4().hex[:8]
+
+    messages = db.get_chat_messages(session_id)
+    if messages is None:
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages[0] = {"role": "system", "content": _system_with_memory(req.message)}
+    messages.append({"role": "user", "content": req.message})
+
+    def gen():
+        yield _sse({"type": "meta", "session_id": session_id})
+        parts = []
+        try:
+            for piece in stream_agent(messages):
+                parts.append(piece)
+                yield _sse({"type": "delta", "text": piece})
+        except Exception as e:
+            yield _sse({"type": "error", "detail": f"{type(e).__name__}: {e}"})
+        messages[0] = {"role": "system", "content": SYSTEM_PROMPT}
+        db.save_chat_messages(session_id, messages)
+        yield _sse({"type": "done", "session_id": session_id, "reply": "".join(parts)})
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
 
 @app.post("/ask", response_model=AskResponse, dependencies=[Depends(guard)])
 def ask(req: AskRequest):
@@ -273,7 +318,7 @@ def ask(req: AskRequest):
     db.touch_session(session_id, req.message.strip()[:20] or "新会话")
 
     key = route(req.message)
-    reply = run_specialist(key, req.message, history=history, extra=_memory_block())
+    reply = run_specialist(key, req.message, history=history, extra=_extra_for(req.message))
 
     db.add_message(session_id, "user", req.message)      # 存进数据库
     db.add_message(session_id, "assistant", reply)
@@ -285,6 +330,33 @@ def ask(req: AskRequest):
         reply=reply,
     )
 
+@app.post("/ask/stream", dependencies=[Depends(guard)])
+def ask_stream(req: AskRequest):
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail="message 不能为空")
+
+    session_id = req.session_id or uuid.uuid4().hex[:8]
+    history = db.get_history(session_id, limit=10)
+    db.touch_session(session_id, req.message.strip()[:20] or "新会话")
+    key = route(req.message)
+
+    def gen():
+        yield _sse({"type": "meta", "session_id": session_id,
+                    "agent": key, "agent_desc": SPECIALISTS[key]["desc"]})
+        parts = []
+        try:
+            for piece in stream_specialist(key, req.message, history=history, extra=_extra_for(req.message)):
+                parts.append(piece)
+                yield _sse({"type": "delta", "text": piece})
+        except Exception as e:
+            yield _sse({"type": "error", "detail": f"{type(e).__name__}: {e}"})
+
+        reply = "".join(parts)
+        db.add_message(session_id, "user", req.message)
+        db.add_message(session_id, "assistant", reply)
+        yield _sse({"type": "done", "session_id": session_id, "reply": reply})
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
 
 @app.get("/ask/sessions", dependencies=[Depends(guard)])
 def list_ask_sessions():
@@ -322,33 +394,7 @@ def get_chat_session(session_id: str):
 def clear_all_chat_sessions():
     return {"status": "cleared", "count": db.clear_all_chat_sessions()}
 
-@app.post("/chat/stream", dependencies=[Depends(guard)])
-def chat_stream(req: ChatRequest):
-    if not req.message.strip():
-        raise HTTPException(status_code=400, detail="message 不能为空")
 
-    session_id = req.session_id or uuid.uuid4().hex[:8]
-
-    messages = db.get_chat_messages(session_id)
-    if messages is None:
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    messages[0] = {"role": "system", "content": _system_with_memory()}
-    messages.append({"role": "user", "content": req.message})
-
-    def gen():
-        yield _sse({"type": "meta", "session_id": session_id})
-        parts = []
-        try:
-            for piece in stream_agent(messages):
-                parts.append(piece)
-                yield _sse({"type": "delta", "text": piece})
-        except Exception as e:
-            yield _sse({"type": "error", "detail": f"{type(e).__name__}: {e}"})
-        messages[0] = {"role": "system", "content": SYSTEM_PROMPT}
-        db.save_chat_messages(session_id, messages)
-        yield _sse({"type": "done", "session_id": session_id, "reply": "".join(parts)})
-
-    return StreamingResponse(gen(), media_type="text/event-stream")
 
 @app.delete("/ask/sessions", dependencies=[Depends(guard)])
 def clear_all_ask_sessions():
@@ -421,32 +467,3 @@ def stats():
 def _sse(obj) -> str:
     """Server-Sent Events 一条消息的格式"""
     return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
-
-
-@app.post("/ask/stream", dependencies=[Depends(guard)])
-def ask_stream(req: AskRequest):
-    if not req.message.strip():
-        raise HTTPException(status_code=400, detail="message 不能为空")
-
-    session_id = req.session_id or uuid.uuid4().hex[:8]
-    history = db.get_history(session_id, limit=10)
-    db.touch_session(session_id, req.message.strip()[:20] or "新会话")
-    key = route(req.message)
-
-    def gen():
-        yield _sse({"type": "meta", "session_id": session_id,
-                    "agent": key, "agent_desc": SPECIALISTS[key]["desc"]})
-        parts = []
-        try:
-            for piece in stream_specialist(key, req.message, history=history, extra=_memory_block()):
-                parts.append(piece)
-                yield _sse({"type": "delta", "text": piece})
-        except Exception as e:
-            yield _sse({"type": "error", "detail": f"{type(e).__name__}: {e}"})
-
-        reply = "".join(parts)
-        db.add_message(session_id, "user", req.message)
-        db.add_message(session_id, "assistant", reply)
-        yield _sse({"type": "done", "session_id": session_id, "reply": reply})
-
-    return StreamingResponse(gen(), media_type="text/event-stream")

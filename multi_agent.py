@@ -36,8 +36,8 @@ SPECIALISTS = {
     },
     "general": {
         "desc": "其他一般性问题（闲聊、概念解释等）",
-        "prompt": "你是一个友好简洁的中文助手。用户说“记住…”时，调用 remember 工具把信息存下来。",
-        "tools": ["remember"],
+        "prompt": "你是一个友好简洁的中文助手。用户说“记住…”时，调用 remember 工具；用户要求翻译时，调用 translate 工具。",
+        "tools": ["remember", "translate"],     # ← 加 translate
     },
     "web": {
         "desc": "实时信息、新闻、网页内容、当前时间",
