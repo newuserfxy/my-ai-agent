@@ -102,6 +102,40 @@ def _system_with_memory(question: str = "") -> str:
     extra = _extra_for(question) if question else _memory_block()
     return SYSTEM_PROMPT + (("\n\n" + extra) if extra else "")
 
+def _auto_extract_memories(recent: list):
+    """从最近对话里自动提炼“关于用户的长期信息”，存进 memories 表。
+    失败了就忽略——不能因为提炼失败把正常回答搞挂。"""
+    lines = []
+    for m in recent[-8:]:
+        if m.get("role") in ("user", "assistant") and m.get("content"):
+            lines.append(f"{m['role']}: {str(m['content'])[:300]}")
+    if not lines:
+        return
+
+    prompt = (
+        "从下面这段对话中，提炼出“关于用户的、长期有效的信息”"
+        "（例如：称呼、职业、城市、回答偏好、常用资料）。\n"
+        "只输出 JSON 数组，每项形如 {\"name\":\"...\",\"value\":\"...\"}；没有就输出 []。\n"
+        "不要输出解释。\n\n" + "\n".join(lines)
+    )
+    try:
+        resp = client.chat.completions.create(
+            model=MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0,
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        raw = raw.replace("```json", "").replace("```", "").strip()
+        items = json.loads(raw)
+        for it in items:
+            name = str(it.get("name", "")).strip()[:30]
+            value = str(it.get("value", "")).strip()[:200]
+            if name and value:
+                db.set_memory(name, value)
+        print("  [自动记忆] 提炼到", len(items), "条")
+    except Exception as e:
+        print("  [自动记忆] 失败:", e)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],       # 允许任何网页来源访问这个 API
@@ -252,7 +286,6 @@ def stream_agent(messages):
 def health():
     return {"status": "ok", "model": MODEL}
 
-
 @app.post("/chat", response_model=ChatResponse, dependencies=[Depends(guard)])
 def chat(req: ChatRequest):
     if not req.message.strip():
@@ -271,7 +304,7 @@ def chat(req: ChatRequest):
 
     messages[0] = {"role": "system", "content": SYSTEM_PROMPT}           # 存库前还原，别把记忆写死进去
     db.save_chat_messages(session_id, messages)
-
+    _auto_extract_memories(messages)
     return ChatResponse(session_id=session_id, reply=reply, tools_used=tools_used)
 
 @app.post("/chat/stream", dependencies=[Depends(guard)])
@@ -298,6 +331,7 @@ def chat_stream(req: ChatRequest):
             yield _sse({"type": "error", "detail": f"{type(e).__name__}: {e}"})
         messages[0] = {"role": "system", "content": SYSTEM_PROMPT}
         db.save_chat_messages(session_id, messages)
+        _auto_extract_memories(messages)
         yield _sse({"type": "done", "session_id": session_id, "reply": "".join(parts)})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
@@ -318,6 +352,10 @@ def ask(req: AskRequest):
     db.add_message(session_id, "user", req.message)      # 存进数据库
     db.add_message(session_id, "assistant", reply)
 
+    _auto_extract_memories(history + [
+        {"role": "user", "content": req.message},
+        {"role": "assistant", "content": reply},
+    ])
     return AskResponse(
         session_id=session_id,
         agent=key,
@@ -349,6 +387,10 @@ def ask_stream(req: AskRequest):
         reply = "".join(parts)
         db.add_message(session_id, "user", req.message)
         db.add_message(session_id, "assistant", reply)
+        _auto_extract_memories(history + [
+            {"role": "user", "content": req.message},
+            {"role": "assistant", "content": reply},
+        ])
         yield _sse({"type": "done", "session_id": session_id, "reply": reply})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
@@ -376,7 +418,6 @@ def clear_ask_session(session_id: str):
 def list_chat_sessions():
     return {"sessions": db.list_chat_sessions()}
 
-
 @app.get("/chat/sessions/{session_id}", dependencies=[Depends(guard)])
 def get_chat_session(session_id: str):
     s = db.get_chat_session(session_id)
@@ -384,29 +425,23 @@ def get_chat_session(session_id: str):
         raise HTTPException(status_code=404, detail="会话不存在")
     return s
 
-
 @app.delete("/chat/sessions", dependencies=[Depends(guard)])
 def clear_all_chat_sessions():
     return {"status": "cleared", "count": db.clear_all_chat_sessions()}
-
-
 
 @app.delete("/ask/sessions", dependencies=[Depends(guard)])
 def clear_all_ask_sessions():
     count = db.clear_all_sessions()
     return {"status": "cleared", "count": count}
 
-
 @app.delete("/sessions/{session_id}", dependencies=[Depends(guard)])
 def clear_session(session_id: str):
     db.delete_chat_session(session_id)
     return {"status": "cleared"}
 
-
 # 把 frontend 文件夹当作静态网页挂到 /ui 路径下
 BASE_DIR = Path(__file__).resolve().parent
 app.mount("/ui", StaticFiles(directory=BASE_DIR / "frontend", html=True), name="ui")
-
 
 @app.get("/")
 def root():
@@ -465,7 +500,6 @@ def stats():
         "ask_sessions": len(db.list_sessions()),
         "chat_sessions": db.count_chat_sessions(),
     }
-
 
 def _sse(obj) -> str:
     """Server-Sent Events 一条消息的格式"""
