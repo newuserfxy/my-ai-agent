@@ -37,6 +37,21 @@ SYSTEM_PROMPT = """你是一个可以调用工具的助手。
 
 MAX_STEPS = 8
 
+MAX_CHAT_MESSAGES = int(os.getenv("MAX_CHAT_MESSAGES", "20"))
+
+def trim_chat_messages(messages: list) -> list:
+    """只保留 system + 最近若干条；并保证不以 tool 消息开头"""
+    if len(messages) <= MAX_CHAT_MESSAGES:
+        return messages
+
+    system = messages[0]
+    tail = messages[-(MAX_CHAT_MESSAGES - 1):]
+
+    while tail and tail[0].get("role") == "tool":
+        tail = tail[1:]
+
+    return [system] + tail
+
 app = FastAPI(title="我的 AI Agent API", version="0.1.0")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("agent")
@@ -295,13 +310,14 @@ def chat(req: ChatRequest):
     messages = db.get_chat_messages(session_id)
     if messages is None:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages = trim_chat_messages(messages)                       # ← 发之前先裁
 
     messages[0] = {"role": "system", "content": _system_with_memory(req.message)}   # 本次带上记忆
     messages.append({"role": "user", "content": req.message})
     reply, tools_used = run_agent(messages)
 
     messages[0] = {"role": "system", "content": SYSTEM_PROMPT}           # 存库前还原，别把记忆写死进去
-    db.save_chat_messages(session_id, messages)
+    db.save_chat_messages(session_id, trim_chat_messages(messages))   # ← 存之前再裁
     _auto_extract_memories(messages)
     return ChatResponse(session_id=session_id, reply=reply, tools_used=tools_used)
 
@@ -315,6 +331,8 @@ def chat_stream(req: ChatRequest):
     messages = db.get_chat_messages(session_id)
     if messages is None:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages = trim_chat_messages(messages)
+    
     messages[0] = {"role": "system", "content": _system_with_memory(req.message)}
     messages.append({"role": "user", "content": req.message})
 
@@ -328,7 +346,7 @@ def chat_stream(req: ChatRequest):
         except Exception as e:
             yield _sse({"type": "error", "detail": f"{type(e).__name__}: {e}"})
         messages[0] = {"role": "system", "content": SYSTEM_PROMPT}
-        db.save_chat_messages(session_id, messages)
+        db.save_chat_messages(session_id, trim_chat_messages(messages))
         _auto_extract_memories(messages)
         yield _sse({"type": "done", "session_id": session_id, "reply": "".join(parts)})
 
