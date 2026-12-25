@@ -149,6 +149,24 @@ def _auto_extract_memories(recent: list):
     except Exception as e:
         print("  [自动记忆] 失败:", e)
 
+def _make_title(question: str, reply: str) -> str:
+    """让模型给对话起个短标题；失败就用问题前 20 字兜底"""
+    try:
+        resp = client.chat.completions.create(
+            model=MODEL,
+            temperature=0,
+            messages=[{
+                "role": "user",
+                "content": "给下面这段对话起一个简短中文标题（不超过 10 个字，不要引号、不要标点），只输出标题。\n\n"
+                           f"用户：{question[:200]}\n助手：{reply[:200]}",
+            }],
+        )
+        t = (resp.choices[0].message.content or "").strip()
+        t = t.strip("《》\"'“”‘’").splitlines()[0].strip()
+        return t[:20] or question.strip()[:20]
+    except Exception:
+        return question.strip()[:20]
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],       # 允许任何网页来源访问这个 API
@@ -308,6 +326,9 @@ def chat(req: ChatRequest):
 
     # 从数据库取历史；没有就新建（带 system 提示）
     messages = db.get_chat_messages(session_id)
+    is_new = messages is None                                # ← 加这一行
+    if is_new:
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     if messages is None:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     messages = trim_chat_messages(messages)                       # ← 发之前先裁
@@ -318,6 +339,8 @@ def chat(req: ChatRequest):
 
     messages[0] = {"role": "system", "content": SYSTEM_PROMPT}           # 存库前还原，别把记忆写死进去
     db.save_chat_messages(session_id, trim_chat_messages(messages))   # ← 存之前再裁
+    if is_new:
+        db.set_chat_title(session_id, _make_title(req.message, reply))
     _auto_extract_memories(messages)
     return ChatResponse(session_id=session_id, reply=reply, tools_used=tools_used)
 
@@ -329,6 +352,9 @@ def chat_stream(req: ChatRequest):
     session_id = req.session_id or uuid.uuid4().hex[:8]
 
     messages = db.get_chat_messages(session_id)
+    is_new = messages is None                                # ← 加这一行
+    if is_new:
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     if messages is None:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     messages = trim_chat_messages(messages)
@@ -347,6 +373,8 @@ def chat_stream(req: ChatRequest):
             yield _sse({"type": "error", "detail": f"{type(e).__name__}: {e}"})
         messages[0] = {"role": "system", "content": SYSTEM_PROMPT}
         db.save_chat_messages(session_id, trim_chat_messages(messages))
+        if is_new: 
+            db.set_chat_title(session_id, _make_title(req.message, "".join(parts)))
         _auto_extract_memories(messages)
         yield _sse({"type": "done", "session_id": session_id, "reply": "".join(parts)})
 
@@ -372,6 +400,8 @@ def ask(req: AskRequest):
         {"role": "user", "content": req.message},
         {"role": "assistant", "content": reply},
     ])
+    if not history:
+        db.set_session_title(session_id, _make_title(req.message, reply))
     return AskResponse(
         session_id=session_id,
         agent=key,
@@ -407,6 +437,8 @@ def ask_stream(req: AskRequest):
             {"role": "user", "content": req.message},
             {"role": "assistant", "content": reply},
         ])
+        if not history:
+            db.set_session_title(session_id, _make_title(req.message, reply))
         yield _sse({"type": "done", "session_id": session_id, "reply": reply})
 
     return StreamingResponse(gen(), media_type="text/event-stream")

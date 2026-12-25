@@ -8,7 +8,6 @@ from contextlib import contextmanager
 # 数据库文件路径（可以改）；默认放 data/sessions.db
 DB_PATH = os.getenv("DB_PATH", "data/sessions.db")
 
-
 def _connect():
     """打开数据库连接；目录不存在就创建"""
     d = os.path.dirname(DB_PATH)
@@ -17,7 +16,6 @@ def _connect():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row        # 行能按列名取值：row["title"]
     return conn
-
 
 @contextmanager
 def _db():
@@ -28,7 +26,6 @@ def _db():
         conn.commit()
     finally:
         conn.close()
-
 
 def init_db():
     """建表（不存在才建）"""
@@ -52,9 +49,14 @@ def init_db():
             CREATE TABLE IF NOT EXISTS chat_sessions (
                 session_id TEXT PRIMARY KEY,
                 messages   TEXT NOT NULL,
-                updated    INTEGER NOT NULL
+                updated    INTEGER NOT NULL,
+                title      TEXT
             )
         """)
+        try:
+            conn.execute("ALTER TABLE chat_sessions ADD COLUMN title TEXT")   # 老库补列
+        except Exception:
+            pass
         conn.execute("""
             CREATE TABLE IF NOT EXISTS memories (
                 name    TEXT PRIMARY KEY,
@@ -62,7 +64,6 @@ def init_db():
                 updated INTEGER NOT NULL
             )
         """)
-
 
 def get_history(session_id: str, limit: int = 10):
     """取某个会话最近的 N 条消息，按时间正序（老的在前）"""
@@ -73,14 +74,12 @@ def get_history(session_id: str, limit: int = 10):
         ).fetchall()
     return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
 
-
 def add_message(session_id: str, role: str, content: str):
     with _db() as conn:
         conn.execute(
             "INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)",
             (session_id, role, content),
         )
-
 
 def touch_session(session_id: str, title: str | None = None):
     """新会话就建一行（带标题）；已存在就只更新 updated 时间（标题不变）"""
@@ -97,7 +96,6 @@ def touch_session(session_id: str, title: str | None = None):
         else:
             conn.execute("UPDATE sessions SET updated=? WHERE session_id=?", (now, session_id))
 
-
 def list_sessions():
     """会话列表（新的在前），带每条有几句话"""
     with _db() as conn:
@@ -112,7 +110,6 @@ def list_sessions():
          "messages": r["messages"], "updated": r["updated"]}
         for r in rows
     ]
-
 
 def get_session(session_id: str):
     """取一个会话的全部内容；不存在返回 None"""
@@ -132,12 +129,10 @@ def get_session(session_id: str):
         "messages": [{"role": r["role"], "content": r["content"]} for r in rows],
     }
 
-
 def delete_session(session_id: str):
     with _db() as conn:
         conn.execute("DELETE FROM messages WHERE session_id=?", (session_id,))
         conn.execute("DELETE FROM sessions WHERE session_id=?", (session_id,))
-
 
 def clear_all_sessions():
     """清空所有会话，返回清掉了几个"""
@@ -146,7 +141,6 @@ def clear_all_sessions():
         conn.execute("DELETE FROM messages")
         conn.execute("DELETE FROM sessions")
     return n
-
 
 def get_chat_messages(session_id: str):
     """取 /chat 的完整消息列表；没有就返回 None"""
@@ -157,7 +151,6 @@ def get_chat_messages(session_id: str):
     if row is None:
         return None
     return json.loads(row["messages"])
-
 
 def save_chat_messages(session_id: str, messages: list):
     """把整串消息存成 JSON（有就覆盖，没有就插入）"""
@@ -172,22 +165,19 @@ def save_chat_messages(session_id: str, messages: list):
                 updated  = excluded.updated
         """, (session_id, data, now))
 
-
 def delete_chat_session(session_id: str):
     with _db() as conn:
         conn.execute("DELETE FROM chat_sessions WHERE session_id=?", (session_id,))
-
 
 def count_chat_sessions():
     with _db() as conn:
         return conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0]
 
-
 def list_chat_sessions():
     """列出所有 /chat 会话（新的在前）：session_id、title(第一句用户话)、messages 条数、updated"""
     with _db() as conn:
         rows = conn.execute(
-            "SELECT session_id, messages, updated FROM chat_sessions ORDER BY updated DESC"
+            "SELECT session_id, messages, updated, title FROM chat_sessions ORDER BY updated DESC"
         ).fetchall()
 
     out = []
@@ -197,11 +187,13 @@ def list_chat_sessions():
         except Exception:
             msgs = []
 
-        title = "新会话"
-        for m in msgs:
-            if m.get("role") == "user" and m.get("content"):
-                title = m["content"].strip()[:20]
-                break
+        title = (r["title"] or "").strip()
+        if not title:
+            title = "新会话"
+            for m in msgs:
+                if m.get("role") == "user" and m.get("content"):
+                    title = m["content"].strip()[:20]
+                    break
 
         shown = [m for m in msgs if m.get("role") in ("user", "assistant") and m.get("content")]
         out.append({
@@ -211,7 +203,6 @@ def list_chat_sessions():
             "updated": r["updated"],
         })
     return out
-
 
 def get_chat_session(session_id: str):
     """取 /chat 会话里能显示给用户的部分（只要 user / assistant 的文字）"""
@@ -230,7 +221,6 @@ def get_chat_session(session_id: str):
     ]
     return {"session_id": session_id, "messages": shown}
 
-
 def clear_all_chat_sessions():
     """清空所有 /chat 会话"""
     with _db() as conn:
@@ -248,14 +238,22 @@ def set_memory(name: str, value: str):
                 updated = excluded.updated
         """, (name, value, int(time.time())))
 
-
 def get_memories():
     """取出所有长期记忆"""
     with _db() as conn:
         rows = conn.execute("SELECT name, value FROM memories ORDER BY name").fetchall()
     return [{"name": r["name"], "value": r["value"]} for r in rows]
 
-
 def delete_memory(name: str):
     with _db() as conn:
         conn.execute("DELETE FROM memories WHERE name=?", (name,))
+
+def set_session_title(session_id: str, title: str):
+    """改 /ask 会话的标题"""
+    with _db() as conn:
+        conn.execute("UPDATE sessions SET title=? WHERE session_id=?", (title, session_id))
+
+def set_chat_title(session_id: str, title: str):
+    """改 /chat 会话的标题"""
+    with _db() as conn:
+        conn.execute("UPDATE chat_sessions SET title=? WHERE session_id=?", (title, session_id))
