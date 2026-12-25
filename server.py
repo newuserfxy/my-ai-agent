@@ -4,6 +4,7 @@ import time
 import uuid
 import db
 import json
+import io
 from collections import defaultdict, deque
 from typing import Optional
 from dotenv import load_dotenv
@@ -79,14 +80,12 @@ def _memory_block() -> str:
         lines.append(f"- {m['name']}: {m['value']}")
     return "\n".join(lines)
 
-
 def _lang_hint(question: str) -> str:
     """超简单的语言判断：问题里有汉字 → 中文；否则 → 英文"""
     for ch in question:
         if "\u4e00" <= ch <= "\u9fff":
             return "用户使用中文提问，请用中文回答。"
     return "The user is writing in English; please answer in English。"
-
 
 def _extra_for(question: str) -> str:
     """要给模型的“额外说明”：长期记忆 + 语言提示"""
@@ -96,7 +95,6 @@ def _extra_for(question: str) -> str:
         parts.append(mem)
     parts.append(_lang_hint(question))
     return "\n\n".join(parts)
-
 
 def _system_with_memory(question: str = "") -> str:
     extra = _extra_for(question) if question else _memory_block()
@@ -399,7 +397,6 @@ def ask_stream(req: AskRequest):
 def list_ask_sessions():
     return {"sessions": db.list_sessions()}
 
-
 @app.get("/ask/sessions/{session_id}", dependencies=[Depends(guard)])
 def get_ask_session(session_id: str):
     s = db.get_session(session_id)
@@ -407,12 +404,10 @@ def get_ask_session(session_id: str):
         raise HTTPException(status_code=404, detail="会话不存在")
     return s
 
-
 @app.delete("/ask/sessions/{session_id}", dependencies=[Depends(guard)])
 def clear_ask_session(session_id: str):
     db.delete_session(session_id)
     return {"status": "cleared"}
-
 
 @app.get("/chat/sessions", dependencies=[Depends(guard)])
 def list_chat_sessions():
@@ -455,21 +450,41 @@ def list_knowledge_files():
             items.append({"name": p.name, "size": p.stat().st_size})
     return {"files": items}
 
-
 @app.post("/knowledge/upload", dependencies=[Depends(guard)])
 async def upload_knowledge_file(file: UploadFile = File(...)):
-    name = os.path.basename(file.filename or "")        # 只取文件名，防目录穿越
-    if not name.lower().endswith((".md", ".txt")):
-        raise HTTPException(status_code=400, detail="只支持 .md 或 .txt 文件")
+    name = os.path.basename(file.filename or "")
+    lower = name.lower()
+    if not lower.endswith((".md", ".txt", ".pdf")):
+        raise HTTPException(status_code=400, detail="只支持 .md / .txt / .pdf 文件")
 
     content = await file.read()
-    if len(content) > 1_000_000:
-        raise HTTPException(status_code=400, detail="文件太大（上限 1MB）")
+    if len(content) > 5_000_000:
+        raise HTTPException(status_code=400, detail="文件太大（上限 5MB）")
 
-    (KNOWLEDGE_DIR / name).write_bytes(content)
+    if lower.endswith(".pdf"):
+        try:
+            from pypdf import PdfReader
+            reader = PdfReader(io.BytesIO(content))
+            pages = []
+            for page in reader.pages:
+                try:
+                    pages.append(page.extract_text() or "")
+                except Exception:
+                    pages.append("")
+            text = "\n\n".join(p for p in pages if p.strip())
+            if not text.strip():
+                raise HTTPException(status_code=400, detail="PDF 里没提取到文字（可能是扫描件）")
+            name = name[:-4] + ".md"                 # 存成 .md，现有流程直接能读
+            (KNOWLEDGE_DIR / name).write_text(text, encoding="utf-8")
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"PDF 解析失败：{e}")
+    else:
+        (KNOWLEDGE_DIR / name).write_bytes(content)
+
     _refresh_knowledge_caches()
     return {"filename": name, "size": len(content)}
-
 
 @app.delete("/knowledge/files/{name}", dependencies=[Depends(guard)])
 def delete_knowledge_file(name: str):
