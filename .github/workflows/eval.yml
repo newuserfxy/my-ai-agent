@@ -1,0 +1,46 @@
+name: Eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "评测类型"
+        required: true
+        default: keyword
+        type: choice
+        options:
+          - keyword   # 只跑关键词评测 eval_agent.py
+          - judge     # 只跑评委打分 eval_judge.py
+          - both      # 两个都跑
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11.5"
+
+      - name: Install dependencies
+        run: pip install requests python-dotenv openai
+
+      - name: Run eval
+        env:
+          EVAL_BASE: https://8.138.116.181.sslip.io      # 线上地址（要改就改这）
+          SERVER_TOKEN: ${{ secrets.SERVER_TOKEN }}
+          API_KEY: ${{ secrets.API_KEY }}
+          BASE_URL: ${{ secrets.BASE_URL }}
+          MODEL: ${{ secrets.MODEL }}
+        run: |
+          if [ "${{ inputs.mode }}" = "keyword" ] || [ "${{ inputs.mode }}" = "both" ]; then
+            echo "=== keyword eval ==="
+            python eval_agent.py
+          fi
+          if [ "${{ inputs.mode }}" = "judge" ] || [ "${{ inputs.mode }}" = "both" ]; then
+            echo "=== judge eval ==="
+            python eval_judge.py
+          fi
