@@ -1,6 +1,5 @@
 import json
 from datetime import datetime
-
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -9,7 +8,6 @@ load_dotenv()
 def get_current_time() -> str:
     """返回当前日期时间"""
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
 
 def calculator(expression: str) -> str:
     """计算数学表达式（限制字符，避免执行任意代码）"""
@@ -21,12 +19,10 @@ def calculator(expression: str) -> str:
     except Exception as e:
         return f"计算失败：{e}"
 
-
 def get_weather(city: str) -> str:
     """查询城市天气（假数据，真实项目应调用天气 API）"""
     fake = {"北京": "晴 12℃", "上海": "多云 18℃", "深圳": "小雨 24℃"}
     return fake.get(city, f"没有找到 {city} 的天气数据")
-
 
 def read_file(path: str) -> str:
     """读取文本文件前 4000 个字符"""
@@ -36,13 +32,11 @@ def read_file(path: str) -> str:
     except Exception as e:
         return f"读取失败：{e}"
 
-
 def write_file(path: str, content: str) -> str:
     """写入文本文件（危险操作，需用户确认）"""
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
     return f"已把 {len(content)} 个字符写入 {path}"
-
 
 def web_search(query: str, max_results: int = 3) -> str:
     """用 DeepSeek Search API 搜索网页，返回格式化文本"""
@@ -75,7 +69,6 @@ def web_search(query: str, max_results: int = 3) -> str:
         date = r.get("date") or ""
         lines.append(f"{i}. {title}\n   链接：{link}\n   日期：{date}\n   摘要：{summary}")
     return "\n".join(lines)
-
 
 def fetch_url(url: str, start_index: int = 0, max_length: int = 5000) -> str:
     """用 MCP 服务器（mcp-server-fetch）抓取网页，返回 Markdown 文本"""
@@ -111,6 +104,20 @@ def remember(name: str, value: str) -> str:
     import db
     db.set_memory(name, value)
     return f"已记住：{name} = {value}"
+
+def recall() -> str:
+    """查看已记住的关于用户的长期信息"""
+    import db
+    mems = db.get_memories()
+    if not mems:
+        return "目前没有记住任何关于用户的信息。"
+    return "\n".join(f"- {m['name']}: {m['value']}" for m in mems)
+
+def forget(name: str) -> str:
+    """删除一条长期记忆"""
+    import db
+    db.delete_memory(name)
+    return f"已忘记：{name}"
 
 def translate(text: str, target_lang: str) -> str:
     """把一段文字翻译成目标语言（借助大模型）"""
@@ -159,6 +166,8 @@ TOOLS = {
     "fetch_url": fetch_url,
     "remember": remember,
     "translate": translate, 
+    "recall": recall,
+    "forget": forget,
 }
 
 if HAS_RAG:
@@ -295,6 +304,28 @@ TOOL_SCHEMAS = [
             }
         }
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "recall",
+            "description": "查看当前记住的关于用户的长期信息。用户问“你记得我什么/我的偏好是什么”时使用。",
+            "parameters": {"type": "object", "properties": {}, "required": []}
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "forget",
+            "description": "删除一条长期记忆。用户说“忘掉/删掉……”时使用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "要删除的记忆名称，如 称呼"}
+                },
+                "required": ["name"]
+            }
+        }
+    },
 ]
 
 if HAS_RAG:
@@ -312,7 +343,6 @@ if HAS_RAG:
             },
         },
     })
-
 
 # ==================== 4. 执行工具调用 ====================
 

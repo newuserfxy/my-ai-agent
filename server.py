@@ -4,20 +4,15 @@ import time
 import uuid
 import db
 import json
-
 from collections import defaultdict, deque
 from typing import Optional
-
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile, File
 from openai import OpenAI
 from pydantic import BaseModel
-
 from multi_agent import SPECIALISTS, route, run_specialist, stream_specialist
 from tools import TOOL_SCHEMAS, run_tool, TOOLS
-
 from pathlib import Path
-
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -451,6 +446,14 @@ def delete_knowledge_file(name: str):
     _refresh_knowledge_caches()
     return {"deleted": safe}
 
+@app.get("/memories", dependencies=[Depends(guard)])
+def list_memories():
+    return {"memories": db.get_memories()}
+
+@app.delete("/memories/{name}", dependencies=[Depends(guard)])
+def delete_memory(name: str):
+    db.delete_memory(name)
+    return {"status": "deleted"}
 
 @app.get("/stats", dependencies=[Depends(guard)])
 def stats():
