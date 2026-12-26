@@ -46,8 +46,7 @@ def init_db():
                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
                 session_id TEXT NOT NULL,
                 role       TEXT NOT NULL,
-                content    TEXT NOT NULL,
-                ts         INTEGER NOT NULL
+                content    TEXT NOT NULL
             )
         """)
 
