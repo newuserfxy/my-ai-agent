@@ -33,11 +33,13 @@
   #sessionList { overflow-y:auto; display:flex; flex-direction:column; gap:4px; }
   .sess-item { font-size:13px; padding:6px 8px; border-radius:6px; cursor:pointer; color:#cbd5e1; border:1px solid transparent; display:flex; justify-content:space-between; align-items:center; gap:4px; }
   .sess-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sess-left { min-width:0; flex:1; }
+  .sess-summary { font-size:11px; color:#94a3b8; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:2px; }
   .sess-del { flex-shrink:0; color:#64748b; font-size:14px; padding:0 4px; }
   .sess-del:hover { color:#f87171; }
   .sess-item:hover { background:#1e293b; }
   .sess-item.active { background:#1e3a8a; border-color:#2563eb; color:#fff; }
-
+  
   .main { flex:1; display:flex; flex-direction:column; min-width:0; }
   #chat { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding:8px 0; }
   .bubble { max-width:85%; padding:10px 14px; border-radius:12px; white-space:pre-wrap; line-height:1.55; font-size:15px; overflow-wrap:anywhere; word-break:break-word; }
@@ -270,9 +272,20 @@
         item.className = "sess-item" + (s.session_id === curSid() ? " active" : "");
         item.title = `会话 ${s.session_id} · ${s.messages} 条`;
 
-        const title = document.createElement("span");
+        const left = document.createElement("div");
+        left.className = "sess-left";
+
+        const title = document.createElement("div");
         title.className = "sess-title";
         title.textContent = s.title || s.session_id;
+        left.appendChild(title);
+
+        if (s.summary) {
+          const sm = document.createElement("div");
+          sm.className = "sess-summary";
+          sm.textContent = s.summary;
+          left.appendChild(sm);
+        }
 
         const del = document.createElement("span");
         del.className = "sess-del";
@@ -291,7 +304,7 @@
           refreshSessions();
         };
 
-        item.appendChild(title);
+        item.appendChild(left);
         item.appendChild(del);
         item.onclick = () => loadSession(s.session_id);
         box.appendChild(item);

@@ -175,13 +175,14 @@ def _summarize_messages(msgs: list) -> str:
         content = m.get("content")
         if role in ("user", "assistant") and content:
             lines.append(f"{role}: {str(content)[:400]}")
-    text = "\n".join(lines)[-6000:]          # 太长就只取最后 6000 字
+    text = "\n".join(lines)[-6000:]
     if not text.strip():
         return "（没有可总结的内容）"
 
     resp = client.chat.completions.create(
         model=MODEL,
         temperature=0.3,
+        timeout=60,
         messages=[{
             "role": "user",
             "content": "请用 3~5 句中文总结下面这段对话：说清用户问了什么、得出了什么结论。\n\n" + text,
@@ -470,14 +471,18 @@ def ask_session_summary(session_id: str):
     msgs = db.get_history(session_id, limit=100)
     if not msgs:
         raise HTTPException(status_code=404, detail="会话不存在或无消息")
-    return {"session_id": session_id, "summary": _summarize_messages(msgs)}
+    text = _summarize_messages(msgs)
+    db.set_session_summary(session_id, text)
+    return {"session_id": session_id, "summary": text}
 
 @app.get("/chat/sessions/{session_id}/summary", dependencies=[Depends(guard)])
 def chat_session_summary(session_id: str):
     msgs = db.get_chat_messages(session_id)
     if not msgs:
         raise HTTPException(status_code=404, detail="会话不存在或无消息")
-    return {"session_id": session_id, "summary": _summarize_messages(msgs)}
+    text = _summarize_messages(msgs)
+    db.set_chat_summary(session_id, text)
+    return {"session_id": session_id, "summary": text}
 
 @app.get("/ask/sessions", dependencies=[Depends(guard)])
 def list_ask_sessions():

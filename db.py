@@ -28,35 +28,41 @@ def _db():
         conn.close()
 
 def init_db():
-    """建表（不存在才建）"""
+    """建表（幂等）：第一次运行会创建，之后重复调用也没事"""
     with _db() as conn:
+        # ---- /ask 的会话表 ----
         conn.execute("""
             CREATE TABLE IF NOT EXISTS sessions (
                 session_id TEXT PRIMARY KEY,
-                title      TEXT NOT NULL,
-                updated    INTEGER NOT NULL
+                title      TEXT,
+                updated    INTEGER NOT NULL,
+                summary    TEXT
             )
         """)
+
+        # ---- /ask 的消息表 ----
         conn.execute("""
             CREATE TABLE IF NOT EXISTS messages (
                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
                 session_id TEXT NOT NULL,
                 role       TEXT NOT NULL,
-                content    TEXT NOT NULL
+                content    TEXT NOT NULL,
+                ts         INTEGER NOT NULL
             )
         """)
+
+        # ---- /chat 的会话表（messages 是整串 JSON） ----
         conn.execute("""
             CREATE TABLE IF NOT EXISTS chat_sessions (
                 session_id TEXT PRIMARY KEY,
                 messages   TEXT NOT NULL,
                 updated    INTEGER NOT NULL,
-                title      TEXT
+                title      TEXT,
+                summary    TEXT
             )
         """)
-        try:
-            conn.execute("ALTER TABLE chat_sessions ADD COLUMN title TEXT")   # 老库补列
-        except Exception:
-            pass
+
+        # ---- 长期记忆表 ----
         conn.execute("""
             CREATE TABLE IF NOT EXISTS memories (
                 name    TEXT PRIMARY KEY,
@@ -64,6 +70,22 @@ def init_db():
                 updated INTEGER NOT NULL
             )
         """)
+
+        # ---- 老库补列（列已存在会报错 → 忽略） ----
+        for stmt in (
+            "ALTER TABLE sessions ADD COLUMN summary TEXT",
+            "ALTER TABLE chat_sessions ADD COLUMN title TEXT",
+            "ALTER TABLE chat_sessions ADD COLUMN summary TEXT",
+        ):
+            try:
+                conn.execute(stmt)
+            except Exception:
+                pass
+
+        # ---- 索引（加速按会话查消息 / 按时间排序，可选） ----
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_updated ON chat_sessions(updated)")
 
 def get_history(session_id: str, limit: int = 10):
     """取某个会话最近的 N 条消息，按时间正序（老的在前）"""
@@ -96,20 +118,57 @@ def touch_session(session_id: str, title: str | None = None):
         else:
             conn.execute("UPDATE sessions SET updated=? WHERE session_id=?", (now, session_id))
 
-def list_sessions():
-    """会话列表（新的在前），带每条有几句话"""
+def list_sessions(limit: int = 50):
     with _db() as conn:
-        rows = conn.execute("""
-            SELECT s.session_id, s.title, s.updated,
-                   (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.session_id) AS messages
-            FROM sessions s
-            ORDER BY s.updated DESC
-        """).fetchall()
+        rows = conn.execute(
+            "SELECT s.session_id, s.title, s.updated, s.summary, "
+            "(SELECT COUNT(*) FROM messages m WHERE m.session_id = s.session_id) AS n "
+            "FROM sessions s ORDER BY s.updated DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
     return [
-        {"session_id": r["session_id"], "title": r["title"],
-         "messages": r["messages"], "updated": r["updated"]}
+        {
+            "session_id": r["session_id"],
+            "title": r["title"] or "新会话",
+            "messages": r["n"],
+            "updated": r["updated"],
+            "summary": r["summary"] or "",
+        }
         for r in rows
     ]
+
+def list_chat_sessions():
+    with _db() as conn:
+        rows = conn.execute(
+            "SELECT session_id, messages, updated, title, summary "
+            "FROM chat_sessions ORDER BY updated DESC"
+        ).fetchall()
+
+    out = []
+    for r in rows:
+        try:
+            msgs = json.loads(r["messages"])
+        except Exception:
+            msgs = []
+
+        title = (r["title"] or "").strip()
+        if not title:
+            title = "新会话"
+            for m in msgs:
+                if m.get("role") == "user" and m.get("content"):
+                    title = m["content"].strip()[:20]
+                    break
+
+        shown = [m for m in msgs if m.get("role") in ("user", "assistant") and m.get("content")]
+        out.append({
+            "session_id": r["session_id"],
+            "title": title,
+            "messages": len(shown),
+            "updated": r["updated"],
+            "summary": r["summary"] or "",
+        })
+    return out
+
 
 def get_session(session_id: str):
     """取一个会话的全部内容；不存在返回 None"""
@@ -173,37 +232,6 @@ def count_chat_sessions():
     with _db() as conn:
         return conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0]
 
-def list_chat_sessions():
-    """列出所有 /chat 会话（新的在前）：session_id、title(第一句用户话)、messages 条数、updated"""
-    with _db() as conn:
-        rows = conn.execute(
-            "SELECT session_id, messages, updated, title FROM chat_sessions ORDER BY updated DESC"
-        ).fetchall()
-
-    out = []
-    for r in rows:
-        try:
-            msgs = json.loads(r["messages"])
-        except Exception:
-            msgs = []
-
-        title = (r["title"] or "").strip()
-        if not title:
-            title = "新会话"
-            for m in msgs:
-                if m.get("role") == "user" and m.get("content"):
-                    title = m["content"].strip()[:20]
-                    break
-
-        shown = [m for m in msgs if m.get("role") in ("user", "assistant") and m.get("content")]
-        out.append({
-            "session_id": r["session_id"],
-            "title": title,
-            "messages": len(shown),
-            "updated": r["updated"],
-        })
-    return out
-
 def get_chat_session(session_id: str):
     """取 /chat 会话里能显示给用户的部分（只要 user / assistant 的文字）"""
     with _db() as conn:
@@ -227,6 +255,14 @@ def clear_all_chat_sessions():
         n = conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0]
         conn.execute("DELETE FROM chat_sessions")
     return n
+
+def set_session_summary(session_id: str, summary: str):
+    with _db() as conn:
+        conn.execute("UPDATE sessions SET summary=? WHERE session_id=?", (summary, session_id))
+
+def set_chat_summary(session_id: str, summary: str):
+    with _db() as conn:
+        conn.execute("UPDATE chat_sessions SET summary=? WHERE session_id=?", (summary, session_id))
 
 def set_memory(name: str, value: str):
     """写入/覆盖一条长期记忆"""
