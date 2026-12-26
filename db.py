@@ -292,3 +292,63 @@ def set_chat_title(session_id: str, title: str):
     """改 /chat 会话的标题"""
     with _db() as conn:
         conn.execute("UPDATE chat_sessions SET title=? WHERE session_id=?", (title, session_id))
+
+def _snippet(text: str, q: str, width: int = 60) -> str:
+    """截一段包含 q 的上下文（前后各 width 字）"""
+    i = text.lower().find(q.lower())
+    if i < 0:
+        return text[: width * 2]
+    start = max(0, i - width)
+    end = min(len(text), i + len(q) + width)
+    return ("…" if start > 0 else "") + text[start:end] + ("…" if end < len(text) else "")
+
+
+def search_messages(q: str, limit: int = 20):
+    """在 /ask 和 /chat 的聊天内容里搜关键字，返回命中片段"""
+    q = (q or "").strip()
+    if not q:
+        return []
+    like = f"%{q}%"
+    hits = []
+
+    with _db() as conn:
+        # --- /ask 的消息（一条条存） ---
+        rows = conn.execute(
+            "SELECT m.session_id, m.role, m.content, s.title "
+            "FROM messages m LEFT JOIN sessions s ON s.session_id = m.session_id "
+            "WHERE m.content LIKE ? ORDER BY m.id DESC LIMIT ?",
+            (like, limit),
+        ).fetchall()
+        for r in rows:
+            hits.append({
+                "source": "ask",
+                "session_id": r["session_id"],
+                "title": r["title"] or "新会话",
+                "role": r["role"],
+                "snippet": _snippet(r["content"] or "", q),
+            })
+
+        # --- /chat 的会话（整串 JSON，要先解析再搜） ---
+        rows = conn.execute(
+            "SELECT session_id, messages, title FROM chat_sessions "
+            "ORDER BY updated DESC LIMIT 200"
+        ).fetchall()
+
+    for r in rows:
+        try:
+            msgs = json.loads(r["messages"])
+        except Exception:
+            continue
+        for m in msgs:
+            content = m.get("content")
+            if (m.get("role") in ("user", "assistant")
+                    and content and q.lower() in str(content).lower()):
+                hits.append({
+                    "source": "chat",
+                    "session_id": r["session_id"],
+                    "title": r["title"] or "新会话",
+                    "role": m.get("role"),
+                    "snippet": _snippet(str(content), q),
+                })
+
+    return hits[:limit]

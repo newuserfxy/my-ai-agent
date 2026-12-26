@@ -340,6 +340,12 @@ def stream_agent(messages):
 def health():
     return {"status": "ok", "model": MODEL}
 
+@app.get("/search", dependencies=[Depends(guard)])
+def search_history(q: str, limit: int = 20):
+    if not q.strip():
+        raise HTTPException(status_code=400, detail="q 不能为空")
+    return {"q": q, "hits": db.search_messages(q, limit)}
+
 @app.post("/chat", response_model=ChatResponse, dependencies=[Depends(guard)])
 def chat(req: ChatRequest):
     if not req.message.strip():
