@@ -190,6 +190,61 @@
     c.scrollTop = c.scrollHeight;
   }
 
+  let currentAudio = null;
+  let currentAudioBtn = null;
+
+  function stopSpeak() {
+    if (currentAudio) {
+      try { currentAudio.pause(); } catch (e) {}
+      try { URL.revokeObjectURL(currentAudio.src); } catch (e) {}
+      currentAudio = null;
+    }
+    if (currentAudioBtn) {
+      currentAudioBtn.textContent = "🔊 朗读";
+      currentAudioBtn = null;
+    }
+  }
+
+  function addSpeakButton(container, getText) {
+    const btn = document.createElement("span");
+    btn.className = "copy-btn";
+    btn.textContent = "🔊 朗读";
+    btn.onclick = async () => {
+      if (currentAudioBtn === btn) { stopSpeak(); return; }   // 再点一次 = 停止
+      stopSpeak();
+
+      const text = (typeof getText === "function") ? getText() : getText;
+      if (!text || !text.trim()) return;
+
+      btn.textContent = "⏳";
+      try {
+        const r = await fetch("/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-api-key": token },
+          body: JSON.stringify({ text: text.slice(0, 2000) }),
+        });
+        if (!r.ok) {
+          const d = await r.json().catch(() => ({}));
+          btn.textContent = "🔊 朗读";
+          alert("朗读失败：" + (d.detail || r.status));
+          return;
+        }
+        const blob = await r.blob();
+        const audio = new Audio(URL.createObjectURL(blob));
+        currentAudio = audio;
+        currentAudioBtn = btn;
+        btn.textContent = "⏹ 停止";
+        audio.onended = () => { if (currentAudio === audio) stopSpeak(); };
+        await audio.play();
+      } catch (e) {
+        btn.textContent = "🔊 朗读";
+        alert("朗读失败：" + e.message);
+      }
+    };
+    container.appendChild(document.createTextNode(" "));
+    container.appendChild(btn);
+  }
+
   function addCopyButton(container, getText) {
     const btn = document.createElement("span");
     btn.className = "copy-btn";
@@ -223,7 +278,10 @@
     const meta = document.createElement("div");
     meta.className = "meta";
     meta.textContent = metaText || "";
-    if (role === "assistant") addCopyButton(meta, text);
+    if (role === "assistant") {
+      addCopyButton(meta, text);
+      addSpeakButton(meta, text);
+    }
     div.appendChild(meta);
 
     $("chat").appendChild(div);
@@ -452,6 +510,7 @@
             const sec = ((performance.now() - t0) / 1000).toFixed(1);
             metaDiv.textContent += ` · ⏱ ${sec}s`;
             addCopyButton(metaDiv, () => reply);
+            addSpeakButton(metaDiv, () => reply);
             chatLog.push({ role: "assistant", content: reply });
           }
         }
@@ -568,7 +627,7 @@
       $("send").disabled = false;
     }
   }
-  
+
   $("form").onsubmit = (ev) => {
     ev.preventDefault();
     const q = $("msg").value.trim();

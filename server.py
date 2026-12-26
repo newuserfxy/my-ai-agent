@@ -17,7 +17,7 @@ from multi_agent import SPECIALISTS, route, run_specialist, stream_specialist
 from tools import TOOL_SCHEMAS, run_tool, TOOLS
 from pathlib import Path
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import RedirectResponse, StreamingResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
@@ -241,6 +241,10 @@ class ChatResponse(BaseModel):
     session_id: str
     reply: str
     tools_used: list[str] = []
+
+class TTSRequest(BaseModel):
+    text: str
+    voice_id: Optional[str] = None          # 可选：stella / tide
 
 class AskRequest(BaseModel):
     message: str
@@ -548,6 +552,32 @@ async def vision_ask(file: UploadFile = File(...),
         raise HTTPException(status_code=400, detail=f"识图失败：{e}")
 
     return {"question": question, "reply": reply}
+
+@app.post("/tts", dependencies=[Depends(guard)])
+def tts(req: TTSRequest):
+    """文字 → DeepSeek TTS → 返回 audio/wav"""
+    text = (req.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="text 不能为空")
+    text = text[:2000]                       # 限一下长度，别一不小心读一整本书
+
+    try:
+        r = requests.post(
+            "https://api.deepseek.com/v1/tools/tts",
+            headers={"Authorization": f"Bearer {os.getenv('API_KEY', '')}"},
+            json={
+                "text": text,
+                "voice_id": req.voice_id or "stella",   # stella 女声 / tide 男声
+                "format": "wav",
+            },
+            timeout=120,
+        )
+        r.raise_for_status()
+        audio = r.content
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"语音合成失败：{e}")
+
+    return Response(content=audio, media_type="audio/wav")
 
 @app.get("/ask/sessions/{session_id}/summary", dependencies=[Depends(guard)])
 def ask_session_summary(session_id: str):
