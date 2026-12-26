@@ -5,10 +5,12 @@ import uuid
 import db
 import json
 import io
+import base64
+import requests
 from collections import defaultdict, deque
 from typing import Optional
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile, File
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile, File, Form
 from openai import OpenAI
 from pydantic import BaseModel
 from multi_agent import SPECIALISTS, route, run_specialist, stream_specialist
@@ -471,6 +473,81 @@ def ask_stream(req: AskRequest):
         yield _sse({"type": "done", "session_id": session_id, "reply": reply})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
+
+@app.post("/voice/ask", dependencies=[Depends(guard)])
+async def voice_ask(file: UploadFile = File(...)):
+    """上传音频 → DeepSeek ASR 转文字 → 走多专家 → 返回 {text, reply}"""
+    content = await file.read()
+    if len(content) > 10_000_000:
+        raise HTTPException(status_code=400, detail="音频太大（上限 10MB）")
+
+    asr_url = os.getenv("ASR_URL", "https://api.deepseek.com/v1/tools/asr")
+    try:
+        r = requests.post(
+            asr_url,
+            headers={"Authorization": f"Bearer {os.getenv('API_KEY', '')}"},
+            files={"file": (file.filename or "speech.wav", content)},
+            timeout=120,
+        )
+        r.raise_for_status()
+        data = r.json()
+        text = (data.get("text") or "").strip()
+    except Exception as e:
+        # 把服务端原文也带出来，方便排查（例如格式不支持）
+        detail = ""
+        try:
+            detail = r.text[:300]
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail=f"语音转文字失败：{e} {detail}")
+
+    if not text:
+        raise HTTPException(status_code=400, detail="没有识别出文字")
+
+    session_id = uuid.uuid4().hex[:8]
+    db.touch_session(session_id, text[:20] or "语音会话")
+
+    key = route(text)
+    reply = run_specialist(key, text, history=[], extra=_extra_for(text))
+    db.add_message(session_id, "user", text)
+    db.add_message(session_id, "assistant", reply)
+
+    return {
+        "text": text,
+        "agent": key,
+        "agent_desc": SPECIALISTS[key]["desc"],
+        "session_id": session_id,
+        "reply": reply,
+    }
+
+@app.post("/vision/ask", dependencies=[Depends(guard)])
+async def vision_ask(file: UploadFile = File(...),
+                     question: str = Form("请描述一下这张图片")):
+    """上传图片 + 问题 → 视觉模型回答"""
+    content = await file.read()
+    if len(content) > 8_000_000:
+        raise HTTPException(status_code=400, detail="图片太大（上限 8MB）")
+
+    mime = file.content_type or "image/png"
+    data_url = "data:" + mime + ";base64," + base64.b64encode(content).decode()
+
+    try:
+        resp = client.chat.completions.create(
+            model=os.getenv("VISION_MODEL", "deepseek-vl"),
+            timeout=60,
+            messages=[{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": question},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            }],
+        )
+        reply = (resp.choices[0].message.content or "").strip()
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"识图失败：{e}")
+
+    return {"question": question, "reply": reply}
 
 @app.get("/ask/sessions/{session_id}/summary", dependencies=[Depends(guard)])
 def ask_session_summary(session_id: str):
