@@ -135,6 +135,19 @@ def translate(text: str, target_lang: str) -> str:
     )
     return (resp.choices[0].message.content or "").strip()
 
+def search_history(q: str) -> str:
+    """搜索用户过去的所有对话内容（/ask 和 /chat），返回命中片段"""
+    import db
+    hits = db.search_messages(q, limit=5)
+    if not hits:
+        return f"历史对话里没有找到与“{q}”相关的内容。"
+    lines = []
+    for h in hits:
+        lines.append(
+            f"- [{h['source']}] 会话《{h['title']}》({h['role']})：{h['snippet']}"
+        )
+    return "\n".join(lines)
+
 # 可选：知识库工具（优先 精排版 → 混合版 → 向量版 → 关键词版）
 try:
     from rag_rerank import search_knowledge
@@ -168,6 +181,7 @@ TOOLS = {
     "translate": translate, 
     "recall": recall,
     "forget": forget,
+    "search_history": search_history,
 }
 
 if HAS_RAG:
@@ -323,6 +337,20 @@ TOOL_SCHEMAS = [
                     "name": {"type": "string", "description": "要删除的记忆名称，如 称呼"}
                 },
                 "required": ["name"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_history",
+            "description": "搜索用户过去的所有对话记录（历史聊天），返回相关片段。用户问“我们之前聊过什么/上次那个问题”“你记得我以前问过…吗”时使用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "q": {"type": "string", "description": "要搜索的关键词（简单词，如 年假、报销、广州天气）"}
+                },
+                "required": ["q"]
             }
         }
     },

@@ -16,8 +16,9 @@ SPECIALISTS = {
         "desc": "公司内部制度、文档类问题（年假、报销、办公时间、请假、产品说明等）",
         "prompt": "你是公司制度问答专家。回答前必须先调用 search_knowledge 检索，"
                   "只依据检索结果作答并注明出处；查不到就说不知道，不要编造。"
-                  "每次都重新调用 search_knowledge 检索；不要沿用上文里“没找到/答案没变”的旧结论，以本次检索结果为准。",
-        "tools": ["search_knowledge"],
+                  "每次都重新调用 search_knowledge 检索；不要沿用上文里“没找到/答案没变”的旧结论，以本次检索结果为准。"
+                  "如果用户提到以前聊过的内容，可用 search_history 搜索历史对话。",
+        "tools": ["search_knowledge", "search_history"],
     },
     "web": {
         "desc": "实时信息、新闻、网页内容、当前时间",
@@ -37,8 +38,8 @@ SPECIALISTS = {
     },
     "general": {
         "desc": "其他一般性问题（闲聊、概念解释等）",
-        "prompt": "你是一个友好简洁的中文助手。用户说“记住…”时调用 remember；问“你记得我什么”时调用 recall；说“忘掉…”时调用 forget；要求翻译时调用 translate。",
-        "tools": ["remember", "translate", "recall", "forget"],
+        "prompt": "你是一个友好简洁的中文助手。用户说“记住…”时调用 remember；问“你记得我什么”时调用 recall；说“忘掉…”时调用 forget；要求翻译时调用 translate；问以前聊过什么时调用 search_history。",
+        "tools": ["remember", "translate", "recall", "forget", "search_history"],
     },
     "web": {
         "desc": "实时信息、新闻、网页内容、当前时间",
