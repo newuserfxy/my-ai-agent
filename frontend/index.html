@@ -55,6 +55,7 @@
   #send:disabled { opacity:.5; cursor:not-allowed; }
   #stopBtn { padding:0 18px; border-radius:10px; border:none; background:#ef4444; color:#fff; font-size:15px; cursor:pointer; }
   #exportBtn { padding:0 14px; border-radius:10px; border:1px solid #334155; background:#1e293b; color:#cbd5e1; font-size:14px; cursor:pointer; }
+  #voiceBtn, #imageBtn { padding:0 12px; border-radius:10px; border:1px solid #334155; background:#1e293b; color:#cbd5e1; font-size:16px; cursor:pointer; }
 
   .examples { display:flex; flex-wrap:wrap; gap:8px; font-size:12px; color:#94a3b8; padding-bottom:8px; }
   .examples button { background:#1e293b; color:#cbd5e1; border:1px solid #334155; border-radius:999px; padding:4px 10px; cursor:pointer; font-size:12px; }
@@ -120,8 +121,12 @@
           <button type="submit" id="send">发送</button>
           <button type="button" id="stopBtn" style="display:none;">⏹ 停止</button>
           <button type="button" id="exportBtn">⬇ 导出</button>
+          <button type="button" id="voiceBtn" title="上传语音（wav / ogg）">🎤</button>
+          <button type="button" id="imageBtn" title="上传图片（png / jpg / gif / webp）">🖼️</button>
         </form>
-        <div class="examples">
+
+        <input type="file" id="voiceFile" accept=".wav,.ogg,.opus,audio/wav,audio/ogg" style="display:none" />
+        <input type="file" id="imageFile" accept=".png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp" style="display:none" />
           试试：
           <button type="button" class="ex">年假有几天？</button>
           <button type="button" class="ex">帮我算 88*12</button>
@@ -471,7 +476,99 @@
     if (streamOn) askStream(q);
     else ask(q);
   }
+  // ============ 语音 / 图片 ============
 
+  $("voiceBtn").onclick = () => $("voiceFile").click();
+  $("imageBtn").onclick = () => $("imageFile").click();
+
+  $("voiceFile").onchange = async (ev) => {
+    const f = ev.target.files[0];
+    if (!f) return;
+    ev.target.value = "";          // 允许再选同一个文件
+    await uploadVoice(f);
+  };
+
+  $("imageFile").onchange = async (ev) => {
+    const f = ev.target.files[0];
+    if (!f) return;
+    ev.target.value = "";
+    await uploadImage(f);
+  };
+
+  async function uploadVoice(file) {
+    if (!token) { alert("请先填入 API Key"); return; }
+    addBubble("user", "🎤 语音：" + file.name);
+    $("send").disabled = true;
+
+    const t = document.createElement("div");
+    t.className = "bubble assistant";
+    t.textContent = "⏳ 正在识别语音…";
+    $("chat").appendChild(t);
+    chatScrollToBottom();
+
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const r = await fetch("/voice/ask", {
+        method: "POST",
+        headers: { "x-api-key": token },     // 别设 Content-Type！浏览器会自动带 boundary
+        body: fd,
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { t.textContent = "出错了：" + (d.detail || r.status); return; }
+
+      t.remove();
+      addBubble("assistant",
+        "🎧 识别到：「" + d.text + "」\n\n" + d.reply,
+        "由「" + d.agent + "」回答 — " + d.agent_desc);
+      setSid(d.session_id);
+      refreshSessions();
+    } catch (e) {
+      t.textContent = "请求失败：" + e.message;
+    } finally {
+      $("send").disabled = false;
+    }
+  }
+
+  async function uploadImage(file) {
+    if (!token) { alert("请先填入 API Key"); return; }
+
+    const q = prompt("想问这张图的什么问题？（可留空，默认：请描述一下这张图片）",
+                     "请描述一下这张图片");
+    if (q === null) return;                 // 点“取消”就停下
+    const question = q.trim() || "请描述一下这张图片";
+
+    addBubble("user", "🖼️ 图片：" + file.name + "｜" + question);
+    $("send").disabled = true;
+
+    const t = document.createElement("div");
+    t.className = "bubble assistant";
+    t.textContent = "⏳ 正在看图…";
+    $("chat").appendChild(t);
+    chatScrollToBottom();
+
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("question", question);
+      const r = await fetch("/vision/ask", {
+        method: "POST",
+        headers: { "x-api-key": token },
+        body: fd,
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { t.textContent = "出错了：" + (d.detail || r.status); return; }
+
+      t.remove();
+      addBubble("assistant", d.reply || "（没有回答）");
+      refreshSessions();
+    } catch (e) {
+      t.textContent = "请求失败：" + e.message;
+    } finally {
+      $("send").disabled = false;
+    }
+  }
+  
   $("form").onsubmit = (ev) => {
     ev.preventDefault();
     const q = $("msg").value.trim();
